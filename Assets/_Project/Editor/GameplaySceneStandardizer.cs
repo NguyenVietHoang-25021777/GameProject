@@ -41,6 +41,11 @@ namespace GameProject.EditorTools
                 return;
             }
 
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            {
+                return;
+            }
+
             string originalScenePath = SceneManager.GetActiveScene().path;
             int updatedCount = 0;
 
@@ -61,6 +66,11 @@ namespace GameProject.EditorTools
                 VisualTreeAsset pauseUxml = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>("Assets/_Project/UI/PauseMenu.uxml");
                 VisualTreeAsset gameOverUxml = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>("Assets/_Project/UI/GameOver.uxml");
 
+                if (panelSettings == null || hudUxml == null || skillUxml == null || dlgUxml == null || pauseUxml == null || gameOverUxml == null)
+                {
+                    Debug.LogWarning($"[GameplaySceneStandardizer] One or more UI Toolkit assets failed to load while standardizing '{scenePath}'.");
+                }
+
                 EnsureUiDoc<HudController>("HUD", panelSettings, hudUxml, 0);
                 EnsureUiDoc<SkillCreatorController>("SkillCreatorUI", panelSettings, skillUxml, 10);
                 EnsureUiDoc<DialogueUiController>("DialogueUI", panelSettings, dlgUxml, 20);
@@ -70,16 +80,16 @@ namespace GameProject.EditorTools
                 if (gameOverCtrl != null)
                 {
                     SerializedObject goSo = new SerializedObject(gameOverCtrl);
-                    goSo.FindProperty("mainMenuSceneName").stringValue = "MainMenu";
-                    goSo.FindProperty("playerStats").objectReferenceValue = Object.FindAnyObjectByType<PlayerStats>();
-                    goSo.FindProperty("playerController").objectReferenceValue = Object.FindAnyObjectByType<ThirdPersonPlayerController>();
-                    goSo.FindProperty("cameraController").objectReferenceValue = Object.FindAnyObjectByType<ThirdPersonCameraController>();
-                    goSo.FindProperty("comboDetector").objectReferenceValue = Object.FindAnyObjectByType<MovementComboDetector>();
-                    goSo.FindProperty("meleeAttack").objectReferenceValue = Object.FindAnyObjectByType<PlayerMeleeAttack>();
-                    goSo.FindProperty("playerInteractor").objectReferenceValue = Object.FindAnyObjectByType<PlayerInteractor>();
-                    goSo.FindProperty("skillCreator").objectReferenceValue = Object.FindAnyObjectByType<SkillCreatorController>();
-                    goSo.FindProperty("dialogueUi").objectReferenceValue = Object.FindAnyObjectByType<DialogueUiController>();
-                    goSo.FindProperty("pauseMenu").objectReferenceValue = Object.FindAnyObjectByType<PauseMenuController>();
+                    SetStringProperty(goSo, "mainMenuSceneName", "MainMenu");
+                    SetObjectProperty(goSo, "playerStats", Object.FindAnyObjectByType<PlayerStats>());
+                    SetObjectProperty(goSo, "playerController", Object.FindAnyObjectByType<ThirdPersonPlayerController>());
+                    SetObjectProperty(goSo, "cameraController", Object.FindAnyObjectByType<ThirdPersonCameraController>());
+                    SetObjectProperty(goSo, "comboDetector", Object.FindAnyObjectByType<MovementComboDetector>());
+                    SetObjectProperty(goSo, "meleeAttack", Object.FindAnyObjectByType<PlayerMeleeAttack>());
+                    SetObjectProperty(goSo, "playerInteractor", Object.FindAnyObjectByType<PlayerInteractor>());
+                    SetObjectProperty(goSo, "skillCreator", Object.FindAnyObjectByType<SkillCreatorController>());
+                    SetObjectProperty(goSo, "dialogueUi", Object.FindAnyObjectByType<DialogueUiController>());
+                    SetObjectProperty(goSo, "pauseMenu", Object.FindAnyObjectByType<PauseMenuController>());
                     goSo.ApplyModifiedPropertiesWithoutUndo();
                     EditorUtility.SetDirty(gameOverCtrl);
                 }
@@ -91,7 +101,7 @@ namespace GameProject.EditorTools
 
             AssetDatabase.SaveAssets();
 
-            if (!string.IsNullOrEmpty(originalScenePath))
+            if (!string.IsNullOrEmpty(originalScenePath) && AssetDatabase.LoadAssetAtPath<SceneAsset>(originalScenePath) != null)
             {
                 EditorSceneManager.OpenScene(originalScenePath, OpenSceneMode.Single);
             }
@@ -99,9 +109,27 @@ namespace GameProject.EditorTools
             Debug.Log($"[GameplaySceneStandardizer] Standardized {updatedCount} gameplay scenes with full UI Toolkit stack.");
         }
 
+        private static void SetStringProperty(SerializedObject so, string propName, string value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop != null)
+            {
+                prop.stringValue = value;
+            }
+        }
+
+        private static void SetObjectProperty(SerializedObject so, string propName, Object value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop != null)
+            {
+                prop.objectReferenceValue = value;
+            }
+        }
+
         private static T EnsureUiDoc<T>(string objName, PanelSettings ps, VisualTreeAsset uxml, float sortOrder) where T : Component
         {
-            T existing = Object.FindAnyObjectByType<T>();
+            T existing = Object.FindAnyObjectByType<T>(FindObjectsInactive.Include);
             GameObject obj = existing != null ? existing.gameObject : GameObject.Find(objName);
             if (obj == null)
             {

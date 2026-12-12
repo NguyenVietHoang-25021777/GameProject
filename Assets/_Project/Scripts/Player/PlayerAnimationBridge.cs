@@ -19,6 +19,9 @@ namespace GameProject.Player
         [Header("Tuning")]
         [SerializeField] private float maxReferenceSpeed = 8.5f;
         [SerializeField] private float speedDampTime = 0.08f;
+        [SerializeField] private float groundedGraceTime = 0.08f;
+
+        private float _airborneTimer;
 
         private static readonly int SpeedHash = Animator.StringToHash("Speed");
         private static readonly int IsGroundedHash = Animator.StringToHash("IsGrounded");
@@ -40,14 +43,17 @@ namespace GameProject.Player
         private void OnEnable()
         {
             ResolveReferences();
+            _airborneTimer = 0f;
 
             if (meleeAttack != null)
             {
+                meleeAttack.OnAttackPerformed -= HandleBasicAttack;
                 meleeAttack.OnAttackPerformed += HandleBasicAttack;
             }
 
             if (comboDetector != null)
             {
+                comboDetector.OnSkillActivated -= HandleSkillActivated;
                 comboDetector.OnSkillActivated += HandleSkillActivated;
             }
         }
@@ -67,7 +73,7 @@ namespace GameProject.Player
 
         private void Update()
         {
-            if (animator == null || playerController == null)
+            if (animator == null || playerController == null || Time.deltaTime <= 0f)
             {
                 return;
             }
@@ -76,8 +82,23 @@ namespace GameProject.Player
                 ? Mathf.Clamp01(playerController.CurrentHorizontalSpeed / maxReferenceSpeed)
                 : 0f;
 
+            if (playerController.IsGrounded)
+            {
+                _airborneTimer = 0f;
+            }
+            else if (playerController.VerticalVelocity > 0.5f)
+            {
+                _airborneTimer = groundedGraceTime;
+            }
+            else
+            {
+                _airborneTimer += Time.deltaTime;
+            }
+
+            bool animGrounded = playerController.IsGrounded || _airborneTimer < groundedGraceTime;
+
             animator.SetFloat(SpeedHash, normalizedSpeed, speedDampTime, Time.deltaTime);
-            animator.SetBool(IsGroundedHash, playerController.IsGrounded);
+            animator.SetBool(IsGroundedHash, animGrounded);
         }
 
         private void HandleBasicAttack()

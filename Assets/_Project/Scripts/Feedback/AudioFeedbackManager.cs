@@ -11,6 +11,8 @@ namespace GameProject.Feedback
     [RequireComponent(typeof(AudioSource))]
     public class AudioFeedbackManager : MonoBehaviour
     {
+        public static AudioFeedbackManager Instance { get; private set; }
+
         [Header("Replaceable SFX Clips (Optional - Procedural Fallbacks Auto-Generated)")]
         [SerializeField] private AudioClip attackSwingClip;
         [SerializeField] private AudioClip hitImpactClip;
@@ -41,6 +43,13 @@ namespace GameProject.Feedback
 
         private void Awake()
         {
+            if (Instance != null && Instance != this)
+            {
+                gameObject.SetActive(false);
+                Destroy(gameObject);
+                return;
+            }
+
             AudioFeedbackManager[] existing = FindObjectsByType<AudioFeedbackManager>(FindObjectsInactive.Include);
             for (int i = 0; i < existing.Length; i++)
             {
@@ -52,7 +61,12 @@ namespace GameProject.Feedback
                 }
             }
 
+            Instance = this;
             _isPersistentOwner = true;
+            if (transform.parent != null)
+            {
+                transform.SetParent(null);
+            }
             DontDestroyOnLoad(gameObject);
 
             _audioSource = GetComponent<AudioSource>();
@@ -64,6 +78,16 @@ namespace GameProject.Feedback
 
         private void OnDestroy()
         {
+            if (Instance == this)
+            {
+                Instance = null;
+            }
+
+            if (_audioSource != null)
+            {
+                _audioSource.Stop();
+            }
+
             for (int i = 0; i < _generatedClips.Count; i++)
             {
                 if (_generatedClips[i] != null)

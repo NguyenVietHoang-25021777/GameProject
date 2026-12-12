@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using GameProject.Stats;
 
 namespace GameProject.Interaction
 {
@@ -15,10 +16,11 @@ namespace GameProject.Interaction
         [SerializeField] private LayerMask interactableMask = ~0;
 
         private InputAction _interactAction;
+        private PlayerStats _playerStats;
         private IInteractable _currentTarget;
         private bool _inputLocked;
 
-        public IInteractable CurrentTarget => _currentTarget;
+        public IInteractable CurrentTarget => IsAliveInteractable(_currentTarget) ? _currentTarget : null;
 
         public bool InputLocked
         {
@@ -42,6 +44,7 @@ namespace GameProject.Interaction
 
         private void Awake()
         {
+            _playerStats = GetComponent<PlayerStats>();
             _interactAction = new InputAction("Interact", InputActionType.Button, "<Keyboard>/e");
         }
 
@@ -49,6 +52,7 @@ namespace GameProject.Interaction
         {
             if (_interactAction != null)
             {
+                _interactAction.performed -= OnInteractPerformed;
                 _interactAction.performed += OnInteractPerformed;
                 _interactAction.Enable();
             }
@@ -67,13 +71,23 @@ namespace GameProject.Interaction
 
         private void OnDestroy()
         {
-            _interactAction?.Dispose();
+            if (_interactAction != null)
+            {
+                _interactAction.performed -= OnInteractPerformed;
+                _interactAction.Disable();
+                _interactAction.Dispose();
+                _interactAction = null;
+            }
         }
 
         private void Update()
         {
-            if (_inputLocked)
+            if (_inputLocked || Time.deltaTime <= 0f || (_playerStats != null && !_playerStats.IsAlive))
             {
+                if (_currentTarget != null)
+                {
+                    SetCurrentTarget(null);
+                }
                 return;
             }
 
@@ -86,18 +100,32 @@ namespace GameProject.Interaction
         /// </summary>
         public bool TryInteractCurrent()
         {
-            if (_inputLocked)
+            if (_inputLocked || Time.timeScale <= 0f || (_playerStats != null && !_playerStats.IsAlive))
             {
                 return false;
             }
 
-            IInteractable target = _currentTarget ?? FindBestInteractable();
-            if (target == null || !target.CanInteract)
+            IInteractable target = IsAliveInteractable(_currentTarget) && _currentTarget.CanInteract
+                ? _currentTarget
+                : FindBestInteractable();
+
+            if (!IsAliveInteractable(target) || !target.CanInteract)
             {
+                SetCurrentTarget(null);
                 return false;
             }
 
             target.Interact(this);
+
+            if (_inputLocked)
+            {
+                SetCurrentTarget(null);
+            }
+            else if (!IsAliveInteractable(target) || !target.CanInteract)
+            {
+                SetCurrentTarget(FindBestInteractable());
+            }
+
             return true;
         }
 
@@ -123,7 +151,7 @@ namespace GameProject.Interaction
                 }
 
                 IInteractable interactable = t.GetComponentInParent<IInteractable>();
-                if (interactable == null || !interactable.CanInteract)
+                if (!IsAliveInteractable(interactable) || !interactable.CanInteract)
                 {
                     continue;
                 }
@@ -158,6 +186,11 @@ namespace GameProject.Interaction
 
         private void SetCurrentTarget(IInteractable target)
         {
+            if (!IsAliveInteractable(target))
+            {
+                target = null;
+            }
+
             if (ReferenceEquals(_currentTarget, target))
             {
                 return;
@@ -165,6 +198,21 @@ namespace GameProject.Interaction
 
             _currentTarget = target;
             OnFocusTargetChanged?.Invoke(_currentTarget);
+        }
+
+        private static bool IsAliveInteractable(IInteractable target)
+        {
+            if (target == null)
+            {
+                return false;
+            }
+
+            if (target is UnityEngine.Object unityObj)
+            {
+                return unityObj != null;
+            }
+
+            return true;
         }
     }
 }

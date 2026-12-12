@@ -37,9 +37,10 @@ namespace GameProject.Interaction
 
         private bool _claimed;
         private Vector3 _crystalBaseLocalPos;
+        private WorldStateManager _worldState;
 
         public string InteractionName => shrineName;
-        public bool CanInteract => !_claimed && gameObject.activeInHierarchy;
+        public bool CanInteract => !_claimed && enabled && gameObject.activeInHierarchy;
         public Transform InteractionTransform => transform;
 
         private void Awake()
@@ -52,6 +53,76 @@ namespace GameProject.Interaction
             if (floatingCrystal != null)
             {
                 _crystalBaseLocalPos = floatingCrystal.localPosition;
+            }
+        }
+
+        private void OnEnable()
+        {
+            SubscribeWorldState();
+            SyncClaimedStateFromWorld();
+        }
+
+        private void Start()
+        {
+            SubscribeWorldState();
+            SyncClaimedStateFromWorld();
+        }
+
+        private void OnDisable()
+        {
+            if (_worldState != null)
+            {
+                _worldState.OnWorldStateChanged -= HandleWorldStateChanged;
+                _worldState = null;
+            }
+        }
+
+        private void SubscribeWorldState()
+        {
+            WorldStateManager resolved = WorldStateManager.Resolve();
+            if (resolved == _worldState)
+            {
+                return;
+            }
+
+            if (_worldState != null)
+            {
+                _worldState.OnWorldStateChanged -= HandleWorldStateChanged;
+            }
+
+            _worldState = resolved;
+            if (_worldState != null)
+            {
+                _worldState.OnWorldStateChanged += HandleWorldStateChanged;
+            }
+        }
+
+        private void HandleWorldStateChanged(string key, int value)
+        {
+            if (key == "_world_state_loaded" || key == unlockedFlagKey)
+            {
+                SyncClaimedStateFromWorld();
+            }
+        }
+
+        private void SyncClaimedStateFromWorld()
+        {
+            if (_worldState == null)
+            {
+                SubscribeWorldState();
+            }
+
+            if (_worldState == null || string.IsNullOrWhiteSpace(unlockedFlagKey))
+            {
+                return;
+            }
+
+            bool alreadyClaimed = _worldState.HasFlag(unlockedFlagKey) || _worldState.GetInt(unlockedFlagKey, 0) != 0;
+            _claimed = alreadyClaimed;
+
+            if (floatingCrystal != null)
+            {
+                floatingCrystal.gameObject.SetActive(!_claimed);
             }
         }
 
@@ -79,7 +150,7 @@ namespace GameProject.Interaction
 
             CustomSkillData secretSkill = new CustomSkillData(
                 rewardSkillName,
-                rewardSteps != null && rewardSteps.Length >= 3
+                rewardSteps != null && rewardSteps.Length >= 3 && rewardSteps.Length <= 4
                     ? rewardSteps
                     : new[] { MoveStep.Forward, MoveStep.Left, MoveStep.Right, MoveStep.Jump },
                 rewardEffects != null && rewardEffects.Length > 0

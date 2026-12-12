@@ -17,6 +17,7 @@ namespace GameProject.Feedback
         private float _magnitude;
         private float _seedX;
         private float _seedY;
+        private float _noiseTime;
         private Vector3 _currentOffset;
 
         public Vector3 CurrentOffset => _currentOffset;
@@ -30,6 +31,11 @@ namespace GameProject.Feedback
 
         private void Update()
         {
+            if (Time.deltaTime <= 0f)
+            {
+                return;
+            }
+
             if (_remaining <= 0f)
             {
                 _currentOffset = Vector3.zero;
@@ -40,9 +46,9 @@ namespace GameProject.Feedback
             float normalizedRemaining = _duration > 0.0001f ? (_remaining / _duration) : 0f;
             float damper = normalizedRemaining * normalizedRemaining;
 
-            float t = Time.unscaledTime * noiseFrequency;
-            float x = (Mathf.PerlinNoise(_seedX, t) * 2f - 1f) * _magnitude * damper;
-            float y = (Mathf.PerlinNoise(_seedY, t) * 2f - 1f) * _magnitude * damper;
+            _noiseTime += Time.deltaTime * noiseFrequency;
+            float x = (Mathf.PerlinNoise(_seedX, _noiseTime) * 2f - 1f) * _magnitude * damper;
+            float y = (Mathf.PerlinNoise(_seedY, _noiseTime) * 2f - 1f) * _magnitude * damper;
 
             _currentOffset = new Vector3(x, y, 0f);
         }

@@ -15,6 +15,7 @@ namespace GameProject.Player
         [SerializeField] private InputActionAsset inputActions;
         [SerializeField] private string actionMapName = "Player";
 
+        private InputActionAsset _runtimeInputActions;
         private InputAction _moveAction;
         private InputAction _lookAction;
         private InputAction _jumpAction;
@@ -50,12 +51,21 @@ namespace GameProject.Player
 
         private void OnDestroy()
         {
+            BindCallbacks(false);
+            EnableActions(false);
+
             if (_ownsFallbackActions)
             {
                 _moveAction?.Dispose();
                 _lookAction?.Dispose();
                 _jumpAction?.Dispose();
                 _sprintAction?.Dispose();
+            }
+
+            if (_runtimeInputActions != null)
+            {
+                Destroy(_runtimeInputActions);
+                _runtimeInputActions = null;
             }
         }
 
@@ -81,7 +91,12 @@ namespace GameProject.Player
 
         private void InitializeActions()
         {
-            InputActionMap map = inputActions != null ? inputActions.FindActionMap(actionMapName, throwIfNotFound: false) : null;
+            InputActionMap map = null;
+            if (inputActions != null)
+            {
+                _runtimeInputActions = Instantiate(inputActions);
+                map = _runtimeInputActions.FindActionMap(actionMapName, throwIfNotFound: false);
+            }
 
             if (map != null)
             {
@@ -95,6 +110,12 @@ namespace GameProject.Player
             if (_moveAction != null && _lookAction != null && _jumpAction != null && _sprintAction != null)
             {
                 return;
+            }
+
+            if (_runtimeInputActions != null)
+            {
+                Destroy(_runtimeInputActions);
+                _runtimeInputActions = null;
             }
 
             // Fallback: build standard PC keyboard + mouse bindings programmatically
@@ -126,6 +147,7 @@ namespace GameProject.Player
 
             if (register)
             {
+                _jumpAction.performed -= OnJumpPerformed;
                 _jumpAction.performed += OnJumpPerformed;
             }
             else

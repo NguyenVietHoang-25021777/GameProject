@@ -73,6 +73,11 @@ namespace GameProject.Skills
         private readonly HashSet<IDamageable> _shockwaveHitTargets = new HashSet<IDamageable>();
         private readonly HashSet<IDamageable> _aoeHitTargets = new HashSet<IDamageable>();
         private float _activeLungeTimer;
+        private bool _inputLocked;
+
+        private VfxFeedbackManager _vfxManager;
+        private AudioFeedbackManager _audioManager;
+        private CameraShake _cameraShake;
 
         private InputAction _forwardAction;
         private InputAction _backwardAction;
@@ -81,7 +86,24 @@ namespace GameProject.Skills
         private InputAction _jumpAction;
         private InputAction _dashAction;
 
-        public bool InputLocked { get; set; }
+        public bool InputLocked
+        {
+            get => _inputLocked;
+            set
+            {
+                if (_inputLocked == value)
+                {
+                    return;
+                }
+
+                _inputLocked = value;
+                if (_inputLocked)
+                {
+                    ClearBuffer();
+                }
+            }
+        }
+
         public IReadOnlyList<CustomSkillData> EquippedSkills => equippedSkills;
         public IReadOnlyList<SkillEffectType> UnlockedEffects => unlockedEffects;
         public IReadOnlyList<MoveStep> CurrentBuffer => _publicBuffer;
@@ -120,10 +142,13 @@ namespace GameProject.Skills
         {
             BindStepActions(false);
             EnableStepActions(false);
+            ClearBuffer();
         }
 
         private void OnDestroy()
         {
+            BindStepActions(false);
+            EnableStepActions(false);
             _forwardAction?.Dispose();
             _backwardAction?.Dispose();
             _leftAction?.Dispose();
@@ -134,6 +159,11 @@ namespace GameProject.Skills
 
         private void Update()
         {
+            if (Time.deltaTime <= 0f)
+            {
+                return;
+            }
+
             PruneExpiredSteps();
             TickActiveLungeHitbox();
         }
@@ -143,7 +173,7 @@ namespace GameProject.Skills
         /// </summary>
         public void RecordStep(MoveStep step)
         {
-            if (InputLocked)
+            if (_inputLocked || Time.timeScale <= 0f || (playerStats != null && !playerStats.IsAlive))
             {
                 return;
             }
@@ -181,8 +211,9 @@ namespace GameProject.Skills
 
             for (int i = 0; i < equippedSkills.Count; i++)
             {
-                if (equippedSkills[i].HasSameCombo(skill.comboSteps))
+                if (equippedSkills[i] != null && equippedSkills[i].HasSameCombo(skill.comboSteps))
                 {
+                    _cooldownReadyTimes.Remove(equippedSkills[i]);
                     equippedSkills[i] = skill;
                     OnSkillsListChanged?.Invoke(equippedSkills);
                     return;
@@ -205,7 +236,7 @@ namespace GameProject.Skills
 
         public void ClearBuffer()
         {
-            if (_timedBuffer.Count == 0)
+            if (_timedBuffer.Count == 0 && _publicBuffer.Count == 0)
             {
                 return;
             }
@@ -248,6 +279,7 @@ namespace GameProject.Skills
                 equippedSkills.Add(new CustomSkillData(src.skillName, src.comboSteps, src.effects, src.staminaCost, src.cooldown));
             }
 
+            EnsureDefaultSkills();
             _cooldownReadyTimes.Clear();
             OnSkillsListChanged?.Invoke(equippedSkills);
         }
@@ -357,6 +389,13 @@ namespace GameProject.Skills
 
         private void BindStepActions(bool register)
         {
+            if (_forwardAction != null) _forwardAction.performed -= OnForwardPerformed;
+            if (_backwardAction != null) _backwardAction.performed -= OnBackwardPerformed;
+            if (_leftAction != null) _leftAction.performed -= OnLeftPerformed;
+            if (_rightAction != null) _rightAction.performed -= OnRightPerformed;
+            if (_jumpAction != null) _jumpAction.performed -= OnJumpPerformed;
+            if (_dashAction != null) _dashAction.performed -= OnDashPerformed;
+
             if (register)
             {
                 if (_forwardAction != null) _forwardAction.performed += OnForwardPerformed;
@@ -365,15 +404,6 @@ namespace GameProject.Skills
                 if (_rightAction != null) _rightAction.performed += OnRightPerformed;
                 if (_jumpAction != null) _jumpAction.performed += OnJumpPerformed;
                 if (_dashAction != null) _dashAction.performed += OnDashPerformed;
-            }
-            else
-            {
-                if (_forwardAction != null) _forwardAction.performed -= OnForwardPerformed;
-                if (_backwardAction != null) _backwardAction.performed -= OnBackwardPerformed;
-                if (_leftAction != null) _leftAction.performed -= OnLeftPerformed;
-                if (_rightAction != null) _rightAction.performed -= OnRightPerformed;
-                if (_jumpAction != null) _jumpAction.performed -= OnJumpPerformed;
-                if (_dashAction != null) _dashAction.performed -= OnDashPerformed;
             }
         }
 
@@ -507,6 +537,24 @@ namespace GameProject.Skills
             return true;
         }
 
+        private VfxFeedbackManager ResolveVfx()
+        {
+            if (_vfxManager == null) _vfxManager = FindAnyObjectByType<VfxFeedbackManager>();
+            return _vfxManager;
+        }
+
+        private AudioFeedbackManager ResolveAudio()
+        {
+            if (_audioManager == null) _audioManager = FindAnyObjectByType<AudioFeedbackManager>();
+            return _audioManager;
+        }
+
+        private CameraShake ResolveCameraShake()
+        {
+            if (_cameraShake == null) _cameraShake = FindAnyObjectByType<CameraShake>();
+            return _cameraShake;
+        }
+
         private void ExecuteEffects(CustomSkillData skill)
         {
             for (int i = 0; i < skill.effects.Count; i++)
@@ -553,15 +601,10 @@ namespace GameProject.Skills
             _activeLungeTimer = lungeHitDuration;
             CheckLungeHits();
 
-            VfxFeedbackManager vfx = FindAnyObjectByType<VfxFeedbackManager>();
-            if (vfx != null) vfx.SpawnLungeDash(transform);
+            ResolveVfx()?.SpawnLungeDash(transform);
             SkillVisualEffect.SpawnLungeBurst(transform);
-
-            AudioFeedbackManager audio = FindAnyObjectByType<AudioFeedbackManager>();
-            audio?.PlayLungeDash();
-
-            CameraShake shake = FindAnyObjectByType<CameraShake>();
-            shake?.Shake(0.12f, 0.07f);
+            ResolveAudio()?.PlayLungeDash();
+            ResolveCameraShake()?.Shake(0.12f, 0.07f);
         }
 
         private void TickActiveLungeHitbox()
@@ -615,15 +658,10 @@ namespace GameProject.Skills
         {
             Vector3 origin = transform.position;
 
-            VfxFeedbackManager vfx = FindAnyObjectByType<VfxFeedbackManager>();
-            if (vfx != null) vfx.SpawnShockwave(origin);
+            ResolveVfx()?.SpawnShockwave(origin);
             SkillVisualEffect.SpawnShockwave(origin, shockwaveRadius);
-
-            AudioFeedbackManager audio = FindAnyObjectByType<AudioFeedbackManager>();
-            audio?.PlayShockwave();
-
-            CameraShake shake = FindAnyObjectByType<CameraShake>();
-            shake?.Shake(0.2f, 0.18f);
+            ResolveAudio()?.PlayShockwave();
+            ResolveCameraShake()?.Shake(0.2f, 0.18f);
 
             _shockwaveHitTargets.Clear();
             Collider[] hits = Physics.OverlapSphere(origin + Vector3.up * 0.5f, shockwaveRadius, ~0, QueryTriggerInteraction.Ignore);
@@ -662,12 +700,8 @@ namespace GameProject.Skills
             }
 
             SkillVisualEffect.SpawnHighLeapRing(transform.position);
-
-            AudioFeedbackManager audio = FindAnyObjectByType<AudioFeedbackManager>();
-            audio?.PlayHighLeap();
-
-            CameraShake shake = FindAnyObjectByType<CameraShake>();
-            shake?.Shake(0.12f, 0.08f);
+            ResolveAudio()?.PlayHighLeap();
+            ResolveCameraShake()?.Shake(0.12f, 0.08f);
         }
 
         private void ExecuteHealBurst()
@@ -677,24 +711,17 @@ namespace GameProject.Skills
                 playerStats.Heal(healBurstAmount);
             }
 
-            VfxFeedbackManager vfx = FindAnyObjectByType<VfxFeedbackManager>();
-            if (vfx != null) vfx.SpawnHeal(transform);
+            ResolveVfx()?.SpawnHeal(transform);
             SkillVisualEffect.SpawnHealBurst(transform);
-
-            AudioFeedbackManager audio = FindAnyObjectByType<AudioFeedbackManager>();
-            audio?.PlayHeal();
+            ResolveAudio()?.PlayHeal();
         }
 
         private void ExecuteFlameNova()
         {
             Vector3 origin = transform.position;
             SkillVisualEffect.SpawnFlameNova(origin, flameNovaRadius);
-
-            AudioFeedbackManager audio = FindAnyObjectByType<AudioFeedbackManager>();
-            audio?.PlayFlameNova();
-
-            CameraShake shake = FindAnyObjectByType<CameraShake>();
-            shake?.Shake(0.18f, 0.14f);
+            ResolveAudio()?.PlayFlameNova();
+            ResolveCameraShake()?.Shake(0.18f, 0.14f);
 
             _aoeHitTargets.Clear();
             Collider[] hits = Physics.OverlapSphere(origin + Vector3.up * 0.5f, flameNovaRadius, ~0, QueryTriggerInteraction.Ignore);
@@ -728,12 +755,8 @@ namespace GameProject.Skills
         {
             Vector3 origin = transform.position;
             SkillVisualEffect.SpawnFrostSlow(origin, frostSlowRadius);
-
-            AudioFeedbackManager audio = FindAnyObjectByType<AudioFeedbackManager>();
-            audio?.PlayFrostSlow();
-
-            CameraShake shake = FindAnyObjectByType<CameraShake>();
-            shake?.Shake(0.14f, 0.10f);
+            ResolveAudio()?.PlayFrostSlow();
+            ResolveCameraShake()?.Shake(0.14f, 0.10f);
 
             _aoeHitTargets.Clear();
             Collider[] hits = Physics.OverlapSphere(origin + Vector3.up * 0.5f, frostSlowRadius, ~0, QueryTriggerInteraction.Ignore);

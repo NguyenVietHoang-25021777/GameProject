@@ -16,6 +16,7 @@ namespace GameProject.Enemies
 
         private Vector3 _basePosition;
         private float _elapsed;
+        private bool _collected;
         private Material _runtimeMaterial;
 
         public static void Spawn(Vector3 position)
@@ -49,7 +50,10 @@ namespace GameProject.Enemies
                 return;
             }
 
-            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit")
+                ?? Shader.Find("Universal Render Pipeline/Unlit")
+                ?? Shader.Find("Standard");
+
             if (shader != null)
             {
                 _runtimeMaterial = new Material(shader);
@@ -63,6 +67,11 @@ namespace GameProject.Enemies
 
         private void Update()
         {
+            if (Time.deltaTime <= 0f)
+            {
+                return;
+            }
+
             _elapsed += Time.deltaTime;
             transform.Rotate(Vector3.up, spinSpeed * Time.deltaTime, Space.World);
             transform.position = _basePosition + Vector3.up * (Mathf.Sin(_elapsed * bobFrequency) * bobHeight);
@@ -75,12 +84,18 @@ namespace GameProject.Enemies
 
         private void OnTriggerEnter(Collider other)
         {
-            PlayerStats stats = other.GetComponentInParent<PlayerStats>();
-            if (stats == null)
+            if (_collected)
             {
                 return;
             }
 
+            PlayerStats stats = other.GetComponentInParent<PlayerStats>();
+            if (stats == null || !stats.IsAlive)
+            {
+                return;
+            }
+
+            _collected = true;
             stats.Heal(healAmount);
             Destroy(gameObject);
         }

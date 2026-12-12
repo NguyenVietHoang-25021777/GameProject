@@ -125,7 +125,8 @@
     border-color: #FF7882;
 }
 
-.menu-btn--disabled {
+.menu-btn--disabled,
+.menu-btn--disabled:hover {
     opacity: 0.38;
     background-color: rgba(24, 29, 38, 0.68);
     border-color: rgba(255, 255, 255, 0.08);

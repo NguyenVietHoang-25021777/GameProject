@@ -8,6 +8,7 @@ using GameProject.Combat;
 using GameProject.Interaction;
 using GameProject.Player;
 using GameProject.Skills;
+using GameProject.Stats;
 
 namespace GameProject.UI
 {
@@ -24,12 +25,17 @@ namespace GameProject.UI
         [SerializeField] private ThirdPersonCameraController cameraController;
         [SerializeField] private PlayerMeleeAttack meleeAttack;
         [SerializeField] private PlayerInteractor playerInteractor;
+        [SerializeField] private PlayerStats playerStats;
+        [SerializeField] private PauseMenuController pauseMenu;
+        [SerializeField] private DialogueUiController dialogueUi;
+        [SerializeField] private GameOverController gameOver;
 
         private const int MinSteps = 3;
         private const int MaxSteps = 4;
         private const int MaxEffects = 2;
 
         private UIDocument _uiDocument;
+        private VisualElement _boundRoot;
         private VisualElement _overlay;
         private TextField _nameInput;
         private Label _stepPreviewLabel;
@@ -61,6 +67,7 @@ namespace GameProject.UI
         private readonly List<MoveStep> _draftSteps = new List<MoveStep>();
         private bool _isOpen;
         private bool _suppressToggleCallback;
+        private bool _isComboSubscribed;
 
         public bool IsOpen => _isOpen;
         public bool ExternalLock { get; set; }
@@ -79,23 +86,51 @@ namespace GameProject.UI
             ResolveReferences();
             BindUiElements();
 
-            _toggleMenuAction.performed += OnToggleKeyPressed;
-            _escapeCloseAction.performed += OnEscapePressed;
-            _toggleMenuAction.Enable();
-            _escapeCloseAction.Enable();
-
-            if (comboDetector != null)
+            if (_toggleMenuAction != null)
             {
-                comboDetector.OnSkillsListChanged += RefreshEquippedList;
-                comboDetector.OnUnlockedEffectsChanged += HandleUnlockedEffectsChanged;
+                _toggleMenuAction.performed += OnToggleKeyPressed;
+                _toggleMenuAction.Enable();
             }
 
+            if (_escapeCloseAction != null)
+            {
+                _escapeCloseAction.performed += OnEscapePressed;
+                _escapeCloseAction.Enable();
+            }
+
+            SubscribeComboDetector();
             RefreshEffectUnlockStates();
-            SetOpen(false);
+            HideOverlayOnly();
+        }
+
+        private void Start()
+        {
+            ResolveReferences();
+            if (_overlay == null || _boundRoot != Root)
+            {
+                BindUiElements();
+            }
+
+            SubscribeComboDetector();
+            RefreshEffectUnlockStates();
+            if (comboDetector != null)
+            {
+                RefreshEquippedList(comboDetector.EquippedSkills);
+            }
+
+            if (!_isOpen)
+            {
+                HideOverlayOnly();
+            }
         }
 
         private void OnDisable()
         {
+            if (_isOpen)
+            {
+                CloseInternal(restoreCursor: false);
+            }
+
             UnbindUiElements();
 
             if (_toggleMenuAction != null)
@@ -110,11 +145,7 @@ namespace GameProject.UI
                 _escapeCloseAction.Disable();
             }
 
-            if (comboDetector != null)
-            {
-                comboDetector.OnSkillsListChanged -= RefreshEquippedList;
-                comboDetector.OnUnlockedEffectsChanged -= HandleUnlockedEffectsChanged;
-            }
+            UnsubscribeComboDetector();
         }
 
         private void OnDestroy()
@@ -125,43 +156,51 @@ namespace GameProject.UI
 
         public void SetOpen(bool open)
         {
-            _isOpen = open;
-
-            if (_overlay != null)
+            ResolveReferences();
+            if (_overlay == null || _boundRoot != Root)
             {
-                _overlay.EnableInClassList("creator-overlay--hidden", !_isOpen);
+                BindUiElements();
             }
 
-            if (playerController != null)
+            if (open)
             {
-                playerController.InputLocked = _isOpen;
-            }
-
-            if (cameraController != null)
-            {
-                cameraController.InputLocked = _isOpen;
-            }
-
-            if (meleeAttack != null)
-            {
-                meleeAttack.InputLocked = _isOpen;
-            }
-
-            if (playerInteractor != null)
-            {
-                playerInteractor.InputLocked = _isOpen;
-            }
-
-            if (comboDetector != null)
-            {
-                comboDetector.InputLocked = _isOpen;
-                if (_isOpen)
+                if (ExternalLock || IsBlockedByOtherModal())
                 {
+                    return;
+                }
+
+                _isOpen = true;
+                if (_overlay != null)
+                {
+                    _overlay.RemoveFromClassList("creator-overlay--hidden");
+                }
+
+                if (playerController != null) playerController.InputLocked = true;
+                if (cameraController != null) cameraController.InputLocked = true;
+                if (meleeAttack != null) meleeAttack.InputLocked = true;
+                if (playerInteractor != null) playerInteractor.InputLocked = true;
+
+                if (comboDetector != null)
+                {
+                    SubscribeComboDetector();
+                    comboDetector.InputLocked = true;
                     comboDetector.ClearBuffer();
                     RefreshEffectUnlockStates();
                     RefreshEquippedList(comboDetector.EquippedSkills);
                 }
+
+                UnityEngine.Cursor.lockState = CursorLockMode.None;
+                UnityEngine.Cursor.visible = true;
+                return;
             }
+
+            if (!_isOpen)
+            {
+                HideOverlayOnly();
+                return;
+            }
+
+            CloseInternal(restoreCursor: true);
         }
 
         public void ToggleOpen()
@@ -169,10 +208,81 @@ namespace GameProject.UI
             SetOpen(!_isOpen);
         }
 
+        private void HideOverlayOnly()
+        {
+            _isOpen = false;
+            _nameInput?.Blur();
+            if (_overlay != null)
+            {
+                _overlay.AddToClassList("creator-overlay--hidden");
+            }
+        }
+
+        private void CloseInternal(bool restoreCursor)
+        {
+            _isOpen = false;
+            _nameInput?.Blur();
+
+            if (_overlay != null)
+            {
+                _overlay.AddToClassList("creator-overlay--hidden");
+            }
+
+            if (IsBlockedByOtherModal())
+            {
+                return;
+            }
+
+            if (playerController != null) playerController.InputLocked = false;
+            if (meleeAttack != null) meleeAttack.InputLocked = false;
+            if (playerInteractor != null) playerInteractor.InputLocked = false;
+            if (comboDetector != null) comboDetector.InputLocked = false;
+
+            if (restoreCursor)
+            {
+                if (cameraController != null) cameraController.InputLocked = false;
+                UnityEngine.Cursor.lockState = CursorLockMode.Locked;
+                UnityEngine.Cursor.visible = false;
+            }
+        }
+
+        private bool IsBlockedByOtherModal()
+        {
+            if (pauseMenu != null && pauseMenu.IsPaused) return true;
+            if (dialogueUi != null && dialogueUi.IsOpen) return true;
+            if (gameOver != null && gameOver.IsGameOver) return true;
+            if (playerStats != null && !playerStats.IsAlive) return true;
+            return false;
+        }
+
+        private void SubscribeComboDetector()
+        {
+            if (comboDetector == null || _isComboSubscribed)
+            {
+                return;
+            }
+
+            comboDetector.OnSkillsListChanged += RefreshEquippedList;
+            comboDetector.OnUnlockedEffectsChanged += HandleUnlockedEffectsChanged;
+            _isComboSubscribed = true;
+        }
+
+        private void UnsubscribeComboDetector()
+        {
+            if (comboDetector != null && _isComboSubscribed)
+            {
+                comboDetector.OnSkillsListChanged -= RefreshEquippedList;
+                comboDetector.OnUnlockedEffectsChanged -= HandleUnlockedEffectsChanged;
+            }
+
+            _isComboSubscribed = false;
+        }
+
         private void ResolveReferences()
         {
             if (comboDetector == null)
             {
+                _isComboSubscribed = false;
                 comboDetector = FindAnyObjectByType<MovementComboDetector>();
             }
 
@@ -195,11 +305,32 @@ namespace GameProject.UI
             {
                 playerInteractor = FindAnyObjectByType<PlayerInteractor>();
             }
+
+            if (playerStats == null)
+            {
+                playerStats = FindAnyObjectByType<PlayerStats>();
+            }
+
+            if (pauseMenu == null)
+            {
+                pauseMenu = FindAnyObjectByType<PauseMenuController>();
+            }
+
+            if (dialogueUi == null)
+            {
+                dialogueUi = FindAnyObjectByType<DialogueUiController>();
+            }
+
+            if (gameOver == null)
+            {
+                gameOver = FindAnyObjectByType<GameOverController>();
+            }
         }
 
         private void OnToggleKeyPressed(InputAction.CallbackContext ctx)
         {
-            if (ExternalLock)
+            ResolveReferences();
+            if (ExternalLock || IsBlockedByOtherModal())
             {
                 return;
             }
@@ -231,14 +362,15 @@ namespace GameProject.UI
 
         private void BindUiElements()
         {
+            UnbindUiElements();
+
             VisualElement root = Root;
             if (root == null)
             {
                 return;
             }
 
-            root.pickingMode = PickingMode.Ignore;
-
+            _boundRoot = root;
             root.pickingMode = PickingMode.Ignore;
 
             _overlay = root.Q<VisualElement>("creator-overlay");
@@ -311,6 +443,9 @@ namespace GameProject.UI
             UnregisterEffectToggle(_toggleHeal);
             UnregisterEffectToggle(_toggleFlame);
             UnregisterEffectToggle(_toggleFrost);
+
+            _boundRoot = null;
+            _overlay = null;
         }
 
         private void RegisterEffectToggle(Toggle toggle)
@@ -373,10 +508,11 @@ namespace GameProject.UI
             }
 
             List<SkillEffectType> selected = CollectSelectedEffects();
-            if (evt.newValue && selected.Count > MaxEffects && evt.target is Toggle changedToggle)
+            Toggle changedToggle = evt.currentTarget as Toggle ?? evt.target as Toggle;
+            if (evt.newValue && selected.Count > MaxEffects && changedToggle != null)
             {
                 _suppressToggleCallback = true;
-                changedToggle.value = false;
+                changedToggle.SetValueWithoutNotify(false);
                 _suppressToggleCallback = false;
                 SetStatus("Chỉ chọn tối đa 2 hiệu ứng cho mỗi chiêu thức.", isError: true);
                 return;
@@ -387,7 +523,9 @@ namespace GameProject.UI
 
         private void OnSaveSkillClicked()
         {
-            string skillName = _nameInput != null ? _nameInput.value.Trim() : string.Empty;
+            string skillName = _nameInput != null && _nameInput.value != null
+                ? _nameInput.value.Trim()
+                : string.Empty;
             if (string.IsNullOrWhiteSpace(skillName))
             {
                 SetStatus("Vui lòng nhập tên chiêu thức!", isError: true);
@@ -424,8 +562,13 @@ namespace GameProject.UI
                 staminaCost,
                 cooldown);
 
+            bool wasSubscribed = _isComboSubscribed;
+            SubscribeComboDetector();
             comboDetector.AddOrUpdateSkill(newSkill);
-            RefreshEquippedList(comboDetector.EquippedSkills);
+            if (!wasSubscribed && !_isComboSubscribed)
+            {
+                RefreshEquippedList(comboDetector.EquippedSkills);
+            }
 
             SetStatus(
                 $"Đã lưu '{newSkill.skillName}' ({newSkill.FormatComboString()})! Nhấn K để đóng và thử ngay.",
@@ -450,7 +593,12 @@ namespace GameProject.UI
 
         private bool IsUnlocked(SkillEffectType effect)
         {
-            return comboDetector == null || comboDetector.IsEffectUnlocked(effect);
+            if (comboDetector != null)
+            {
+                return comboDetector.IsEffectUnlocked(effect);
+            }
+
+            return effect != SkillEffectType.FlameNova && effect != SkillEffectType.FrostSlow;
         }
 
         private void HandleUnlockedEffectsChanged(IReadOnlyList<SkillEffectType> unlocked)
@@ -476,6 +624,8 @@ namespace GameProject.UI
                 "Băng Giá (FrostSlow — Vòng băng + Làm chậm 50% trong 3s)",
                 "FrostSlow — Nhặt Mảnh Kỹ Năng từ quái để mở khóa",
                 "effect-toggle--frost");
+
+            UpdateCostPreview();
         }
 
         private void ConfigureUnlockableToggle(
@@ -563,7 +713,7 @@ namespace GameProject.UI
                 VisualElement card = new VisualElement();
                 card.AddToClassList("equipped-card");
 
-                Label nameLabel = new Label(skill.skillName);
+                Label nameLabel = new Label(skill.skillName ?? string.Empty);
                 nameLabel.AddToClassList("equipped-card-name");
 
                 Label comboLabel = new Label(skill.FormatComboString());

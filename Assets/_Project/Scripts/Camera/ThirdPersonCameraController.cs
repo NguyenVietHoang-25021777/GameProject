@@ -63,6 +63,7 @@ namespace GameProject.CameraSystem
         private bool _inputLocked;
         private int _lastUnlockFrame = -1;
         private CameraShake _cameraShake;
+        private bool _pivotInitialized;
 
         public bool InputLocked
         {
@@ -99,24 +100,28 @@ namespace GameProject.CameraSystem
 
         private void Start()
         {
+            if (_cameraShake == null)
+            {
+                _cameraShake = GetComponent<CameraShake>();
+            }
+
             ResolveReferences();
 
             if (target != null)
             {
-                _smoothedPivotPosition = GetRawPivotPosition();
-                _targetYaw = target.eulerAngles.y;
-                _currentYaw = _targetYaw;
+                InitializeFromTarget();
             }
             else
             {
                 Vector3 euler = transform.eulerAngles;
                 _targetYaw = euler.y;
                 _currentYaw = euler.y;
-                _targetPitch = Mathf.Clamp(euler.x, minPitch, maxPitch);
+                float normalizedPitch = euler.x > 180f ? euler.x - 360f : euler.x;
+                _targetPitch = Mathf.Clamp(normalizedPitch, minPitch, maxPitch);
                 _currentPitch = _targetPitch;
             }
 
-            if (lockCursorOnStart)
+            if (lockCursorOnStart && !_inputLocked)
             {
                 SetCursorLocked(true);
             }
@@ -128,6 +133,11 @@ namespace GameProject.CameraSystem
             {
                 if (target != null)
                 {
+                    if (!_pivotInitialized)
+                    {
+                        InitializeFromTarget();
+                    }
+
                     UpdateCameraTransform();
                 }
 
@@ -143,12 +153,29 @@ namespace GameProject.CameraSystem
                 {
                     return;
                 }
+
+                InitializeFromTarget();
+            }
+            else if (!_pivotInitialized)
+            {
+                InitializeFromTarget();
             }
 
             HandleZoom();
             HandleLookInput();
             HandleAutoAlign();
             UpdateCameraTransform();
+        }
+
+        private void InitializeFromTarget()
+        {
+            _smoothedPivotPosition = GetRawPivotPosition();
+            _pivotVelocity = Vector3.zero;
+            _targetYaw = target.eulerAngles.y;
+            _currentYaw = _targetYaw;
+            _yawVelocity = 0f;
+            _pitchVelocity = 0f;
+            _pivotInitialized = true;
         }
 
         private void ResolveReferences()
@@ -177,7 +204,7 @@ namespace GameProject.CameraSystem
 
         private void HandleCursorLockToggle()
         {
-            if (Time.frameCount == _lastUnlockFrame)
+            if (Time.frameCount == _lastUnlockFrame || Time.timeScale <= 0f)
             {
                 return;
             }
@@ -264,12 +291,17 @@ namespace GameProject.CameraSystem
             if (move.sqrMagnitude > 0.1f && Mathf.Abs(move.x) > 0.25f)
             {
                 float playerYaw = _playerRoot.eulerAngles.y;
-                _targetYaw = Mathf.LerpAngle(_targetYaw, playerYaw, autoAlignSpeed * Time.deltaTime);
+                _targetYaw = Mathf.LerpAngle(_targetYaw, playerYaw, 1f - Mathf.Exp(-autoAlignSpeed * Time.deltaTime));
             }
         }
 
         private void UpdateCameraTransform()
         {
+            if (Time.deltaTime <= 0f)
+            {
+                return;
+            }
+
             Vector3 desiredPivot = GetRawPivotPosition();
             _smoothedPivotPosition = Vector3.SmoothDamp(
                 _smoothedPivotPosition,

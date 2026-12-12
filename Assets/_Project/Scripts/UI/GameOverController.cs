@@ -37,6 +37,7 @@ namespace GameProject.UI
         private const string DisabledBtnClass = "gameover-btn--disabled";
 
         private UIDocument _uiDocument;
+        private VisualElement _boundRoot;
         private VisualElement _overlay;
         private Button _btnRetry;
         private Button _btnLoadSave;
@@ -44,6 +45,8 @@ namespace GameProject.UI
 
         private bool _isGameOver;
         private bool _isSubscribed;
+        private bool _isTransitioning;
+        private bool _usedFallbackUi;
 
         public bool IsGameOver => _isGameOver;
         public VisualElement Root => _uiDocument != null ? _uiDocument.rootVisualElement : null;
@@ -79,7 +82,7 @@ namespace GameProject.UI
                 return;
             }
 
-            if (FindAnyObjectByType<GameOverController>() != null)
+            if (FindObjectsByType<GameOverController>(FindObjectsInactive.Include).Length > 0)
             {
                 return;
             }
@@ -109,6 +112,7 @@ namespace GameProject.UI
 
         private void OnEnable()
         {
+            _isTransitioning = false;
             ResolveReferences();
             BindUiElements();
             SubscribeStats();
@@ -117,9 +121,15 @@ namespace GameProject.UI
 
         private void Start()
         {
+            ResolveReferences();
+            if (_overlay == null || _boundRoot != Root)
+            {
+                BindUiElements();
+                HideOverlay();
+            }
+
             if (!_isSubscribed)
             {
-                ResolveReferences();
                 SubscribeStats();
             }
 
@@ -131,13 +141,33 @@ namespace GameProject.UI
 
         private void OnDisable()
         {
+            if (_isGameOver)
+            {
+                _isGameOver = false;
+                if (pauseMenu == null || !pauseMenu.IsPaused)
+                {
+                    Time.timeScale = 1f;
+                }
+
+                if (!_isTransitioning && (pauseMenu == null || !pauseMenu.IsPaused)
+                    && (dialogueUi == null || !dialogueUi.IsOpen)
+                    && (skillCreator == null || !skillCreator.IsOpen))
+                {
+                    if (playerController != null) playerController.InputLocked = false;
+                    if (comboDetector != null) comboDetector.InputLocked = false;
+                    if (meleeAttack != null) meleeAttack.InputLocked = false;
+                    if (playerInteractor != null) playerInteractor.InputLocked = false;
+                    if (skillCreator != null) skillCreator.ExternalLock = false;
+                }
+            }
+
             UnsubscribeStats();
             UnbindUiElements();
         }
 
         private void OnDestroy()
         {
-            if (_isGameOver)
+            if (_isGameOver && (pauseMenu == null || !pauseMenu.IsPaused))
             {
                 Time.timeScale = 1f;
             }
@@ -151,11 +181,12 @@ namespace GameProject.UI
             }
 
             ResolveReferences();
-            if (_overlay == null)
+            if (_overlay == null || _boundRoot != Root)
             {
                 BindUiElements();
             }
 
+            _isTransitioning = false;
             _isGameOver = true;
 
             if (pauseMenu != null && pauseMenu.IsPaused) pauseMenu.SetPaused(false, restoreCursor: false);
@@ -166,7 +197,11 @@ namespace GameProject.UI
 
             if (playerController != null) playerController.InputLocked = true;
             if (cameraController != null) cameraController.InputLocked = true;
-            if (comboDetector != null) comboDetector.InputLocked = true;
+            if (comboDetector != null)
+            {
+                comboDetector.InputLocked = true;
+                comboDetector.ClearBuffer();
+            }
             if (meleeAttack != null) meleeAttack.InputLocked = true;
             if (playerInteractor != null) playerInteractor.InputLocked = true;
             if (skillCreator != null) skillCreator.ExternalLock = true;
@@ -184,35 +219,120 @@ namespace GameProject.UI
 
         public void OnRetryClicked()
         {
+            if (_isTransitioning)
+            {
+                return;
+            }
+
+            string activeScene = SceneManager.GetActiveScene().name;
+            if (string.IsNullOrWhiteSpace(activeScene))
+            {
+                return;
+            }
+
+            _isTransitioning = true;
             _isGameOver = false;
             Time.timeScale = 1f;
-            SceneManager.LoadScene(SceneManager.GetActiveScene().name);
+            SceneManager.LoadScene(activeScene);
         }
 
         public void OnLoadSaveClicked()
         {
-            SaveSystem save = FindAnyObjectByType<SaveSystem>();
-            if (save == null || !save.HasValidSaveFile())
+            if (_isTransitioning)
+            {
+                return;
+            }
+
+            SaveSystem save = SaveSystem.Resolve();
+            if (save == null || !save.HasValidSaveFile(out string savedScene))
             {
                 RefreshLoadSaveButton();
                 return;
             }
 
-            _isGameOver = false;
-            Time.timeScale = 1f;
-            save.ContinueSavedGame();
+            string activeScene = SceneManager.GetActiveScene().name;
+            bool sameScene = string.Equals(savedScene, activeScene, System.StringComparison.Ordinal);
+
+            _isTransitioning = true;
+            bool loaded = save.ContinueSavedGame();
+            if (!loaded)
+            {
+                _isTransitioning = false;
+                _isGameOver = true;
+                Time.timeScale = 0f;
+                RefreshLoadSaveButton();
+                return;
+            }
+
+            ResolveReferences();
+            if (sameScene && playerStats != null && playerStats.IsAlive)
+            {
+                DismissGameOver(restoreGameplay: true);
+            }
+            else
+            {
+                DismissGameOver(restoreGameplay: false);
+                Time.timeScale = 1f;
+            }
         }
 
         public void OnMainMenuClicked()
         {
+            if (_isTransitioning)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(mainMenuSceneName) || !Application.CanStreamedLevelBeLoaded(mainMenuSceneName))
+            {
+                Debug.LogError($"[GameOverController] Main menu scene '{mainMenuSceneName}' is not in Build Settings.");
+                return;
+            }
+
+            _isTransitioning = true;
             _isGameOver = false;
             Time.timeScale = 1f;
             UnityEngine.Cursor.lockState = CursorLockMode.None;
             UnityEngine.Cursor.visible = true;
+            SceneManager.LoadScene(mainMenuSceneName);
+        }
 
-            if (!string.IsNullOrWhiteSpace(mainMenuSceneName))
+        private void DismissGameOver(bool restoreGameplay)
+        {
+            HideOverlay();
+
+            if (!restoreGameplay)
             {
-                SceneManager.LoadScene(mainMenuSceneName);
+                return;
+            }
+
+            _isTransitioning = false;
+            Time.timeScale = 1f;
+            ResolveReferences();
+
+            bool otherModalOpen = (pauseMenu != null && pauseMenu.IsPaused)
+                || (dialogueUi != null && dialogueUi.IsOpen)
+                || (skillCreator != null && skillCreator.IsOpen);
+
+            if (!otherModalOpen)
+            {
+                if (playerController != null) playerController.InputLocked = false;
+                if (cameraController != null) cameraController.InputLocked = false;
+                if (comboDetector != null) comboDetector.InputLocked = false;
+                if (meleeAttack != null) meleeAttack.InputLocked = false;
+                if (playerInteractor != null) playerInteractor.InputLocked = false;
+                if (skillCreator != null) skillCreator.ExternalLock = false;
+
+                UnityEngine.Cursor.lockState = CursorLockMode.Locked;
+                UnityEngine.Cursor.visible = false;
+            }
+        }
+
+        private void HandleHealthChanged(float current, float max)
+        {
+            if (_isGameOver && !_isTransitioning && current > 0f)
+            {
+                DismissGameOver(restoreGameplay: true);
             }
         }
 
@@ -233,10 +353,14 @@ namespace GameProject.UI
                 return;
             }
 
-            SaveSystem save = FindAnyObjectByType<SaveSystem>();
+            SaveSystem save = SaveSystem.Resolve();
             bool hasSave = save != null && save.HasValidSaveFile();
             _btnLoadSave.SetEnabled(hasSave);
             _btnLoadSave.EnableInClassList(DisabledBtnClass, !hasSave);
+            if (_usedFallbackUi)
+            {
+                _btnLoadSave.style.opacity = hasSave ? 1f : 0.38f;
+            }
         }
 
         private void SubscribeStats()
@@ -247,6 +371,7 @@ namespace GameProject.UI
             }
 
             playerStats.OnDied += ShowGameOver;
+            playerStats.OnHealthChanged += HandleHealthChanged;
             _isSubscribed = true;
         }
 
@@ -255,6 +380,7 @@ namespace GameProject.UI
             if (playerStats != null && _isSubscribed)
             {
                 playerStats.OnDied -= ShowGameOver;
+                playerStats.OnHealthChanged -= HandleHealthChanged;
             }
 
             _isSubscribed = false;
@@ -270,10 +396,13 @@ namespace GameProject.UI
                 return;
             }
 
+            _boundRoot = root;
             root.pickingMode = PickingMode.Ignore;
+            _usedFallbackUi = false;
             _overlay = root.Q<VisualElement>("gameover-overlay");
             if (_overlay == null)
             {
+                _usedFallbackUi = true;
                 BuildFallbackUi(root);
             }
 
@@ -360,11 +489,18 @@ namespace GameProject.UI
             if (_btnRetry != null) _btnRetry.clicked -= OnRetryClicked;
             if (_btnLoadSave != null) _btnLoadSave.clicked -= OnLoadSaveClicked;
             if (_btnMainMenu != null) _btnMainMenu.clicked -= OnMainMenuClicked;
+
+            _boundRoot = null;
+            _overlay = null;
         }
 
         private void ResolveReferences()
         {
-            if (playerStats == null) playerStats = FindAnyObjectByType<PlayerStats>();
+            if (playerStats == null)
+            {
+                _isSubscribed = false;
+                playerStats = FindAnyObjectByType<PlayerStats>();
+            }
             if (playerController == null) playerController = FindAnyObjectByType<ThirdPersonPlayerController>();
             if (cameraController == null) cameraController = FindAnyObjectByType<ThirdPersonCameraController>();
             if (comboDetector == null) comboDetector = FindAnyObjectByType<MovementComboDetector>();

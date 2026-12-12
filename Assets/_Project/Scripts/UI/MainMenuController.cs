@@ -18,6 +18,7 @@ namespace GameProject.UI
         private const string DisabledBtnClass = "menu-btn--disabled";
 
         private UIDocument _uiDocument;
+        private VisualElement _boundRoot;
         private SaveSystem _saveSystem;
 
         private Button _btnNewGame;
@@ -25,6 +26,7 @@ namespace GameProject.UI
         private Button _btnQuit;
         private Label _saveStatusLabel;
         private bool _canContinue;
+        private bool _isTransitioning;
 
         public bool CanContinue => _canContinue;
         public VisualElement Root => _uiDocument != null ? _uiDocument.rootVisualElement : null;
@@ -37,6 +39,7 @@ namespace GameProject.UI
 
         private void OnEnable()
         {
+            _isTransitioning = false;
             EnsureMenuState();
             ResolveSaveSystem();
             BindUiElements();
@@ -47,7 +50,7 @@ namespace GameProject.UI
         {
             EnsureMenuState();
             ResolveSaveSystem();
-            if (_btnNewGame == null || _btnContinue == null)
+            if (_boundRoot != Root || _btnNewGame == null || _btnContinue == null)
             {
                 BindUiElements();
             }
@@ -82,24 +85,41 @@ namespace GameProject.UI
 
         public void OnNewGameClicked()
         {
+            if (_isTransitioning)
+            {
+                return;
+            }
+
             EnsureMenuState();
             ResolveSaveSystem();
 
+            string target = Application.CanStreamedLevelBeLoaded(startingSceneName)
+                ? startingSceneName
+                : fallbackStartSceneName;
+            if (string.IsNullOrWhiteSpace(target) || !Application.CanStreamedLevelBeLoaded(target))
+            {
+                Debug.LogError($"[MainMenuController] Cannot start new game: neither '{startingSceneName}' nor '{fallbackStartSceneName}' is in Build Settings.");
+                return;
+            }
+
+            _isTransitioning = true;
             if (_saveSystem != null)
             {
                 _saveSystem.StartNewGame(startingSceneName, fallbackStartSceneName);
             }
             else
             {
-                string target = Application.CanStreamedLevelBeLoaded(startingSceneName)
-                    ? startingSceneName
-                    : fallbackStartSceneName;
                 UnityEngine.SceneManagement.SceneManager.LoadScene(target);
             }
         }
 
         public void OnContinueClicked()
         {
+            if (_isTransitioning)
+            {
+                return;
+            }
+
             ResolveSaveSystem();
             if (_saveSystem == null || !_saveSystem.HasValidSaveFile())
             {
@@ -108,7 +128,12 @@ namespace GameProject.UI
             }
 
             EnsureMenuState();
-            _saveSystem.ContinueSavedGame();
+            _isTransitioning = true;
+            if (!_saveSystem.ContinueSavedGame())
+            {
+                _isTransitioning = false;
+                RefreshContinueButton();
+            }
         }
 
         public void OnQuitClicked()
@@ -151,6 +176,8 @@ namespace GameProject.UI
                 return;
             }
 
+            _boundRoot = root;
+
             _btnNewGame = root.Q<Button>("btn-new-game");
             _btnContinue = root.Q<Button>("btn-continue");
             _btnQuit = root.Q<Button>("btn-quit");
@@ -166,6 +193,8 @@ namespace GameProject.UI
             if (_btnNewGame != null) _btnNewGame.clicked -= OnNewGameClicked;
             if (_btnContinue != null) _btnContinue.clicked -= OnContinueClicked;
             if (_btnQuit != null) _btnQuit.clicked -= OnQuitClicked;
+
+            _boundRoot = null;
         }
 
         private static string FormatSceneDisplayName(string sceneName)
@@ -177,7 +206,7 @@ namespace GameProject.UI
                 case "Zone_AncientRuins": return "Di Tích Cổ Đại (Zone_AncientRuins)";
                 case "Sandbox_Test": return "Sân Thử Nghiệm (Sandbox_Test)";
                 case "DarkForest_Test": return "Rừng Tối (DarkForest_Test)";
-                default: return sceneName;
+                default: return sceneName ?? string.Empty;
             }
         }
     }

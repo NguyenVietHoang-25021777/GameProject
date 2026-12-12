@@ -49,6 +49,7 @@ namespace GameProject.World
     /// Global runtime world-state store tracking numeric counters (trust, enemies_defeated, etc.)
     /// and boolean event flags, broadcasting OnWorldStateChanged on every change.
     /// </summary>
+    [DefaultExecutionOrder(-100)]
     public class WorldStateManager : MonoBehaviour
     {
         public static WorldStateManager Instance { get; private set; }
@@ -56,11 +57,25 @@ namespace GameProject.World
         private readonly Dictionary<string, int> _intStates = new Dictionary<string, int>();
         private readonly HashSet<string> _flags = new HashSet<string>();
         private bool _isPersistentInstance;
+        private bool _initialized;
 
+        public bool IsPersistentInstance => _isPersistentInstance;
         public event Action<string, int> OnWorldStateChanged;
 
         private void Awake()
         {
+            EnsureInitialized();
+        }
+
+        private void EnsureInitialized()
+        {
+            if (_initialized)
+            {
+                return;
+            }
+
+            _initialized = true;
+
             if (Instance != null && Instance != this)
             {
                 enabled = false;
@@ -76,12 +91,25 @@ namespace GameProject.World
                 return;
             }
 
-            Instance = this;
-            if (transform.parent == null && GetComponents<Component>().Length <= 2)
+            // If this component shares a GameObject with scene-local systems (e.g. WorldSystems in Sandbox_Test/DarkForest_Test),
+            // promote a dedicated root GameObject so WorldStateManager persists across scenes without dragging scene-local components.
+            if (GetComponents<Component>().Length > 2)
             {
-                _isPersistentInstance = true;
-                DontDestroyOnLoad(gameObject);
+                GameObject persistentGo = new GameObject("WorldStateManager");
+                persistentGo.AddComponent<WorldStateManager>();
+                enabled = false;
+                Destroy(this);
+                return;
             }
+
+            if (transform.parent != null)
+            {
+                transform.SetParent(null);
+            }
+
+            Instance = this;
+            _isPersistentInstance = true;
+            DontDestroyOnLoad(gameObject);
         }
 
         private void OnDestroy()
@@ -89,12 +117,24 @@ namespace GameProject.World
             if (Instance == this)
             {
                 Instance = null;
+                OnWorldStateChanged = null;
             }
         }
 
         public static WorldStateManager Resolve()
         {
-            return Instance != null ? Instance : FindAnyObjectByType<WorldStateManager>();
+            if (Instance != null)
+            {
+                return Instance;
+            }
+
+            WorldStateManager found = FindAnyObjectByType<WorldStateManager>();
+            if (found != null)
+            {
+                found.EnsureInitialized();
+            }
+
+            return Instance != null ? Instance : found;
         }
 
         public void ResetState()
@@ -280,16 +320,8 @@ namespace GameProject.World
                 return;
             }
 
-            foreach (KeyValuePair<string, int> kv in _intStates)
-            {
-                OnWorldStateChanged?.Invoke(kv.Key, kv.Value);
-            }
-
-            foreach (string flag in _flags)
-            {
-                OnWorldStateChanged?.Invoke(flag, 1);
-            }
-
+            // Emit a single bulk load notification so listeners resync cleanly without
+            // mutating collections during enumeration or re-triggering live side effects/VFX.
             OnWorldStateChanged?.Invoke("_world_state_loaded", 1);
         }
     }

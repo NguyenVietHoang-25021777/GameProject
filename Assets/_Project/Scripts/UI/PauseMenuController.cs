@@ -32,11 +32,14 @@ namespace GameProject.UI
         [SerializeField] private PlayerStats playerStats;
         [SerializeField] private SkillCreatorController skillCreator;
         [SerializeField] private DialogueUiController dialogueUi;
+        [SerializeField] private GameOverController gameOver;
 
         private const string HiddenOverlayClass = "pause-overlay--hidden";
         private const string HiddenStatusClass = "pause-status--hidden";
+        private const string ErrorStatusClass = "pause-status--error";
 
         private UIDocument _uiDocument;
+        private VisualElement _boundRoot;
         private VisualElement _overlay;
         private Label _statusLabel;
         private Button _btnResume;
@@ -46,6 +49,7 @@ namespace GameProject.UI
 
         private InputAction _escapeAction;
         private bool _isPaused;
+        private bool _isTransitioning;
 
         public bool IsPaused => _isPaused;
         public VisualElement Root => _uiDocument != null ? _uiDocument.rootVisualElement : null;
@@ -58,6 +62,7 @@ namespace GameProject.UI
 
         private void OnEnable()
         {
+            _isTransitioning = false;
             ResolveReferences();
             BindUiElements();
 
@@ -67,11 +72,30 @@ namespace GameProject.UI
                 _escapeAction.Enable();
             }
 
-            SetPaused(false, restoreCursor: false);
+            HideOverlayOnly();
+        }
+
+        private void Start()
+        {
+            ResolveReferences();
+            if (_overlay == null || _boundRoot != Root)
+            {
+                BindUiElements();
+            }
+
+            if (!_isPaused)
+            {
+                HideOverlayOnly();
+            }
         }
 
         private void OnDisable()
         {
+            if (_isPaused)
+            {
+                SetPaused(false, restoreCursor: false);
+            }
+
             if (_escapeAction != null)
             {
                 _escapeAction.performed -= OnEscapePressed;
@@ -83,7 +107,7 @@ namespace GameProject.UI
 
         private void OnDestroy()
         {
-            if (_isPaused)
+            if (_isPaused && !IsGameOverActive())
             {
                 Time.timeScale = 1f;
             }
@@ -101,6 +125,11 @@ namespace GameProject.UI
             }
 
             if (dialogueUi != null && (dialogueUi.IsOpen || dialogueUi.LastClosedFrame == Time.frameCount))
+            {
+                return false;
+            }
+
+            if (IsGameOverActive())
             {
                 return false;
             }
@@ -128,38 +157,74 @@ namespace GameProject.UI
         public void SetPaused(bool paused, bool restoreCursor = true)
         {
             ResolveReferences();
-            if (_overlay == null)
+            if (_overlay == null || _boundRoot != Root)
             {
                 BindUiElements();
             }
 
-            _isPaused = paused;
-            Time.timeScale = _isPaused ? 0f : 1f;
-
-            if (_overlay != null)
+            if (paused)
             {
-                _overlay.EnableInClassList(HiddenOverlayClass, !_isPaused);
-            }
+                if (IsGameOverActive() || (playerStats != null && !playerStats.IsAlive))
+                {
+                    return;
+                }
 
-            if (_statusLabel != null && !_isPaused)
-            {
-                _statusLabel.AddToClassList(HiddenStatusClass);
-            }
+                _isPaused = true;
+                Time.timeScale = 0f;
 
-            if (playerController != null) playerController.InputLocked = _isPaused;
-            if (cameraController != null) cameraController.InputLocked = _isPaused;
-            if (comboDetector != null) comboDetector.InputLocked = _isPaused;
-            if (meleeAttack != null) meleeAttack.InputLocked = _isPaused;
-            if (playerInteractor != null) playerInteractor.InputLocked = _isPaused;
-            if (skillCreator != null) skillCreator.ExternalLock = _isPaused;
+                if (_overlay != null)
+                {
+                    _overlay.RemoveFromClassList(HiddenOverlayClass);
+                }
 
-            if (_isPaused)
-            {
+                if (playerController != null) playerController.InputLocked = true;
+                if (cameraController != null) cameraController.InputLocked = true;
+                if (comboDetector != null)
+                {
+                    comboDetector.InputLocked = true;
+                    comboDetector.ClearBuffer();
+                }
+                if (meleeAttack != null) meleeAttack.InputLocked = true;
+                if (playerInteractor != null) playerInteractor.InputLocked = true;
+                if (skillCreator != null) skillCreator.ExternalLock = true;
+
                 UnityEngine.Cursor.lockState = CursorLockMode.None;
                 UnityEngine.Cursor.visible = true;
+                return;
             }
-            else if (restoreCursor)
+
+            if (!_isPaused)
             {
+                HideOverlayOnly();
+                return;
+            }
+
+            _isPaused = false;
+            HideOverlayOnly();
+
+            bool gameOverActive = IsGameOverActive();
+            if (!gameOverActive)
+            {
+                Time.timeScale = 1f;
+            }
+
+            bool otherModalOpen = HasOtherBlockingModalOpen();
+            if (!otherModalOpen)
+            {
+                if (playerController != null) playerController.InputLocked = false;
+                if (comboDetector != null) comboDetector.InputLocked = false;
+                if (meleeAttack != null) meleeAttack.InputLocked = false;
+                if (playerInteractor != null) playerInteractor.InputLocked = false;
+            }
+
+            if (!gameOverActive && (dialogueUi == null || !dialogueUi.IsOpen) && skillCreator != null)
+            {
+                skillCreator.ExternalLock = false;
+            }
+
+            if (restoreCursor && !otherModalOpen)
+            {
+                if (cameraController != null) cameraController.InputLocked = false;
                 UnityEngine.Cursor.lockState = CursorLockMode.Locked;
                 UnityEngine.Cursor.visible = false;
             }
@@ -172,27 +237,43 @@ namespace GameProject.UI
 
         public void OnSaveGameClicked()
         {
-            SaveSystem saveSystem = FindAnyObjectByType<SaveSystem>();
-            bool saved = saveSystem != null && saveSystem.SaveGame(showNotification: true);
-
-            if (_statusLabel != null)
+            ResolveReferences();
+            if (playerStats != null && !playerStats.IsAlive)
             {
-                _statusLabel.text = saved ? "✓ Đã lưu game!" : "Không thể lưu game!";
-                _statusLabel.RemoveFromClassList(HiddenStatusClass);
+                ShowSaveStatus(false);
+                return;
             }
+
+            SaveSystem saveSystem = FindAnyObjectByType<SaveSystem>();
+            if (saveSystem == null)
+            {
+                GameObject saveObj = new GameObject("SaveSystem");
+                saveSystem = saveObj.AddComponent<SaveSystem>();
+            }
+
+            bool saved = saveSystem != null && saveSystem.SaveGame(showNotification: true);
+            ShowSaveStatus(saved);
         }
 
         public void OnMainMenuClicked()
         {
+            if (_isTransitioning)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(mainMenuSceneName) || !Application.CanStreamedLevelBeLoaded(mainMenuSceneName))
+            {
+                Debug.LogError($"[PauseMenuController] Main menu scene '{mainMenuSceneName}' is not in Build Settings.");
+                return;
+            }
+
+            _isTransitioning = true;
             _isPaused = false;
             Time.timeScale = 1f;
             UnityEngine.Cursor.lockState = CursorLockMode.None;
             UnityEngine.Cursor.visible = true;
-
-            if (!string.IsNullOrWhiteSpace(mainMenuSceneName))
-            {
-                SceneManager.LoadScene(mainMenuSceneName);
-            }
+            SceneManager.LoadScene(mainMenuSceneName);
         }
 
         public void OnQuitClicked()
@@ -203,6 +284,45 @@ namespace GameProject.UI
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;
 #endif
+        }
+
+        private void HideOverlayOnly()
+        {
+            if (_overlay != null)
+            {
+                _overlay.AddToClassList(HiddenOverlayClass);
+            }
+
+            if (_statusLabel != null)
+            {
+                _statusLabel.AddToClassList(HiddenStatusClass);
+                _statusLabel.RemoveFromClassList(ErrorStatusClass);
+            }
+        }
+
+        private void ShowSaveStatus(bool saved)
+        {
+            if (_statusLabel == null)
+            {
+                return;
+            }
+
+            _statusLabel.text = saved ? "✓ Đã lưu game!" : "Không thể lưu game!";
+            _statusLabel.EnableInClassList(ErrorStatusClass, !saved);
+            _statusLabel.RemoveFromClassList(HiddenStatusClass);
+        }
+
+        private bool IsGameOverActive()
+        {
+            return gameOver != null && gameOver.IsGameOver;
+        }
+
+        private bool HasOtherBlockingModalOpen()
+        {
+            if (IsGameOverActive()) return true;
+            if (dialogueUi != null && dialogueUi.IsOpen) return true;
+            if (skillCreator != null && skillCreator.IsOpen) return true;
+            return false;
         }
 
         private void OnEscapePressed(InputAction.CallbackContext ctx)
@@ -220,8 +340,7 @@ namespace GameProject.UI
                 return;
             }
 
-            root.pickingMode = PickingMode.Ignore;
-
+            _boundRoot = root;
             root.pickingMode = PickingMode.Ignore;
 
             _overlay = root.Q<VisualElement>("pause-overlay");
@@ -243,6 +362,9 @@ namespace GameProject.UI
             if (_btnSave != null) _btnSave.clicked -= OnSaveGameClicked;
             if (_btnMainMenu != null) _btnMainMenu.clicked -= OnMainMenuClicked;
             if (_btnQuit != null) _btnQuit.clicked -= OnQuitClicked;
+
+            _boundRoot = null;
+            _overlay = null;
         }
 
         private void ResolveReferences()
@@ -255,6 +377,7 @@ namespace GameProject.UI
             if (playerStats == null) playerStats = FindAnyObjectByType<PlayerStats>();
             if (skillCreator == null) skillCreator = FindAnyObjectByType<SkillCreatorController>();
             if (dialogueUi == null) dialogueUi = FindAnyObjectByType<DialogueUiController>();
+            if (gameOver == null) gameOver = FindAnyObjectByType<GameOverController>();
         }
     }
 }

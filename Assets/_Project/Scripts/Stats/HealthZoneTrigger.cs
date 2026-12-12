@@ -32,12 +32,21 @@ namespace GameProject.Stats
 
         private void Update()
         {
-            if (transform.localScale != _baseScale)
+            if (Time.deltaTime <= 0f)
+            {
+                return;
+            }
+
+            if ((transform.localScale - _baseScale).sqrMagnitude > 0.00001f)
             {
                 transform.localScale = Vector3.Lerp(
                     transform.localScale,
                     _baseScale,
                     1f - Mathf.Exp(-pulseRecoverySpeed * Time.deltaTime));
+            }
+            else if (transform.localScale != _baseScale)
+            {
+                transform.localScale = _baseScale;
             }
         }
 
@@ -54,7 +63,12 @@ namespace GameProject.Stats
             }
 
             PlayerStats stats = other.GetComponentInParent<PlayerStats>();
-            if (stats == null)
+            if (stats == null || !stats.IsAlive)
+            {
+                return;
+            }
+
+            if (effect == ZoneEffect.Heal && stats.CurrentHealth >= stats.MaxHealth)
             {
                 return;
             }

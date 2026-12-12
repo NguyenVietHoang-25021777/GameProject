@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using GameProject.Enemies;
 using GameProject.Skills;
@@ -17,6 +18,9 @@ namespace GameProject.World
         [SerializeField] private GameObject enemyDummyPrefab;
         [SerializeField] private Transform[] ambushSpawnPoints;
 
+        private WorldStateManager _subscribedWorldState;
+        private readonly List<GameObject> _spawnedAmbushEnemies = new List<GameObject>();
+
         private void Awake()
         {
             worldState = WorldStateManager.Resolve();
@@ -24,24 +28,50 @@ namespace GameProject.World
 
         private void OnEnable()
         {
-            worldState = WorldStateManager.Resolve();
-
-            if (worldState != null)
-            {
-                worldState.OnWorldStateChanged += HandleWorldStateChanged;
-            }
+            Subscribe();
         }
 
         private void Start()
         {
+            Subscribe();
             SyncVisualStateFromWorld();
         }
 
         private void OnDisable()
         {
+            Unsubscribe();
+        }
+
+        private void OnDestroy()
+        {
+            Unsubscribe();
+        }
+
+        private void Subscribe()
+        {
+            WorldStateManager resolved = WorldStateManager.Resolve();
+            if (_subscribedWorldState == resolved && resolved != null)
+            {
+                worldState = resolved;
+                return;
+            }
+
+            Unsubscribe();
+
+            worldState = resolved;
             if (worldState != null)
             {
-                worldState.OnWorldStateChanged -= HandleWorldStateChanged;
+                worldState.OnWorldStateChanged += HandleWorldStateChanged;
+                _subscribedWorldState = worldState;
+            }
+        }
+
+        private void Unsubscribe()
+        {
+            if (_subscribedWorldState != null)
+            {
+                _subscribedWorldState.OnWorldStateChanged -= HandleWorldStateChanged;
+                _subscribedWorldState = null;
             }
         }
 
@@ -72,19 +102,45 @@ namespace GameProject.World
 
         private void SyncVisualStateFromWorld()
         {
-            if (secretSkillShrine == null)
+            if (worldState == null)
             {
-                return;
+                worldState = WorldStateManager.Resolve();
             }
 
             int trust = worldState != null ? worldState.GetInt("hermit_trust", 0) : 0;
-            secretSkillShrine.SetActive(trust >= 1);
+
+            if (secretSkillShrine != null)
+            {
+                secretSkillShrine.SetActive(trust >= 1);
+            }
+
+            if (trust > -1 && _spawnedAmbushEnemies.Count > 0)
+            {
+                for (int i = 0; i < _spawnedAmbushEnemies.Count; i++)
+                {
+                    if (_spawnedAmbushEnemies[i] != null)
+                    {
+                        Destroy(_spawnedAmbushEnemies[i]);
+                    }
+                }
+
+                _spawnedAmbushEnemies.Clear();
+            }
         }
 
         private void RevealSecretShrine()
         {
+            if (worldState == null)
+            {
+                worldState = WorldStateManager.Resolve();
+            }
+
             if (worldState != null && worldState.HasFlag("shrine_revealed"))
             {
+                if (secretSkillShrine != null && !secretSkillShrine.activeSelf)
+                {
+                    secretSkillShrine.SetActive(true);
+                }
                 return;
             }
 
@@ -99,6 +155,11 @@ namespace GameProject.World
 
         private void TriggerAmbush()
         {
+            if (worldState == null)
+            {
+                worldState = WorldStateManager.Resolve();
+            }
+
             if (worldState != null && worldState.HasFlag("ambush_triggered"))
             {
                 return;
@@ -120,6 +181,7 @@ namespace GameProject.World
 
                 GameObject spawned = Instantiate(enemyDummyPrefab, pos, Quaternion.identity);
                 spawned.name = $"Enemy_Ambush_{i + 1}";
+                _spawnedAmbushEnemies.Add(spawned);
 
                 EnemyController enemy = spawned.GetComponent<EnemyController>();
                 if (enemy != null)

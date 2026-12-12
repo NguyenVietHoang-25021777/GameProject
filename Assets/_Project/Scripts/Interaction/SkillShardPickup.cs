@@ -31,6 +31,7 @@ namespace GameProject.Interaction
         private float _floorY;
         private bool _isHopping;
         private float _spawnTime;
+        private float _bobStartTime;
         private Vector3 _restPosition;
         private bool _collected;
 
@@ -39,8 +40,9 @@ namespace GameProject.Interaction
         private void Awake()
         {
             _spawnTime = Time.time;
+            _bobStartTime = Time.time;
             _restPosition = transform.position;
-            _floorY = Mathf.Max(0f, transform.position.y - restingHeightOffset);
+            _floorY = transform.position.y - restingHeightOffset;
         }
 
         /// <summary>
@@ -80,12 +82,13 @@ namespace GameProject.Interaction
                     landed.y = targetRestY;
                     transform.position = landed;
                     _restPosition = landed;
+                    _bobStartTime = Time.time;
                     _isHopping = false;
                 }
             }
             else
             {
-                float bob = Mathf.Sin((Time.time - _spawnTime) * bobFrequency) * bobAmplitude;
+                float bob = Mathf.Sin((Time.time - _bobStartTime) * bobFrequency) * bobAmplitude;
                 transform.position = _restPosition + Vector3.up * bob;
             }
         }
@@ -107,8 +110,19 @@ namespace GameProject.Interaction
                 return false;
             }
 
+            PlayerStats stats = detector.GetComponent<PlayerStats>();
+            if (stats != null && !stats.IsAlive)
+            {
+                return false;
+            }
+
             _collected = true;
             bool newlyUnlocked = detector.UnlockEffect(effectToUnlock);
+
+            if (!newlyUnlocked && stats != null)
+            {
+                stats.Heal(10f);
+            }
 
             AudioFeedbackManager audio = FindAnyObjectByType<AudioFeedbackManager>();
             audio?.PlayShardPickup();
@@ -128,12 +142,6 @@ namespace GameProject.Interaction
                 }
                 else
                 {
-                    PlayerStats stats = detector.GetComponent<PlayerStats>();
-                    if (stats != null)
-                    {
-                        stats.Heal(10f);
-                    }
-
                     hud.ShowCustomBanner(
                         "NHẶT MẢNH KỸ NĂNG",
                         shardDisplayName.ToUpperInvariant(),

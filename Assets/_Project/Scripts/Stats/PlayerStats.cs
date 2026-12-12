@@ -41,7 +41,7 @@ namespace GameProject.Stats
         public float StaminaNormalized => maxStamina > 0f ? _currentStamina / maxStamina : 0f;
 
         public bool IsExhausted => _isExhausted;
-        public bool CanSprint => !_isExhausted && _currentStamina > 0.01f;
+        public bool CanSprint => IsAlive && !_isExhausted && _currentStamina > 0.01f;
 
         public event Action<float, float> OnHealthChanged;
         public event Action<float, float> OnStaminaChanged;
@@ -108,13 +108,14 @@ namespace GameProject.Stats
 
             if (_currentHealth <= 0f)
             {
+                _isSprinting = false;
                 OnDied?.Invoke();
             }
         }
 
         public void Heal(float amount)
         {
-            if (amount <= 0f || _currentHealth >= maxHealth)
+            if (amount <= 0f || !IsAlive || _currentHealth >= maxHealth)
             {
                 return;
             }
@@ -134,6 +135,11 @@ namespace GameProject.Stats
         /// </summary>
         public bool TryConsumeStamina(float amount)
         {
+            if (!IsAlive)
+            {
+                return false;
+            }
+
             if (amount <= 0f)
             {
                 return true;
@@ -173,6 +179,7 @@ namespace GameProject.Stats
         {
             _currentHealth = Mathf.Clamp(health, 0f, maxHealth);
             _currentStamina = Mathf.Clamp(stamina, 0f, maxStamina);
+            _isSprinting = false;
             _isExhausted = _currentStamina <= 0.01f;
             _regenDelayTimer = 0f;
             NotifyAll();
@@ -180,6 +187,17 @@ namespace GameProject.Stats
 
         private void UpdateStamina(float deltaTime)
         {
+            if (deltaTime <= 0f)
+            {
+                return;
+            }
+
+            if (!IsAlive)
+            {
+                _isSprinting = false;
+                return;
+            }
+
             if (_isSprinting)
             {
                 float previous = _currentStamina;

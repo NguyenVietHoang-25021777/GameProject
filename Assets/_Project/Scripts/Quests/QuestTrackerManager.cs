@@ -29,6 +29,7 @@ namespace GameProject.Quests
     {
         [SerializeField] private WorldStateManager worldState;
 
+        private WorldStateManager _subscribedWorldState;
         private QuestDisplayState _currentQuest;
 
         public QuestDisplayState CurrentQuest => _currentQuest;
@@ -37,26 +38,51 @@ namespace GameProject.Quests
 
         private void OnEnable()
         {
-            worldState = WorldStateManager.Resolve();
-
-            if (worldState != null)
-            {
-                worldState.OnWorldStateChanged += HandleWorldStateChanged;
-            }
-
+            Subscribe();
             RecomputeQuestState();
         }
 
         private void Start()
         {
+            Subscribe();
             RecomputeQuestState();
         }
 
         private void OnDisable()
         {
+            Unsubscribe();
+        }
+
+        private void OnDestroy()
+        {
+            Unsubscribe();
+        }
+
+        private void Subscribe()
+        {
+            WorldStateManager resolved = WorldStateManager.Resolve();
+            if (_subscribedWorldState == resolved && resolved != null)
+            {
+                worldState = resolved;
+                return;
+            }
+
+            Unsubscribe();
+
+            worldState = resolved;
             if (worldState != null)
             {
-                worldState.OnWorldStateChanged -= HandleWorldStateChanged;
+                worldState.OnWorldStateChanged += HandleWorldStateChanged;
+                _subscribedWorldState = worldState;
+            }
+        }
+
+        private void Unsubscribe()
+        {
+            if (_subscribedWorldState != null)
+            {
+                _subscribedWorldState.OnWorldStateChanged -= HandleWorldStateChanged;
+                _subscribedWorldState = null;
             }
         }
 
@@ -67,9 +93,9 @@ namespace GameProject.Quests
 
         public void RecomputeQuestState()
         {
-            if (worldState == null)
+            if (worldState == null || (WorldStateManager.Instance != null && _subscribedWorldState != WorldStateManager.Instance))
             {
-                worldState = WorldStateManager.Resolve();
+                Subscribe();
             }
 
             int totalDefeated = worldState != null ? worldState.GetInt("enemies_defeated", 0) : 0;

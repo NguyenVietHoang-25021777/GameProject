@@ -90,6 +90,12 @@
     display: none;
 }
 
+.pause-status--error {
+    background-color: rgba(132, 34, 42, 0.42);
+    border-color: rgba(242, 100, 100, 0.65);
+    color: #FF8F96;
+}
+
 .pause-buttons {
     width: 100%;
     flex-direction: column;

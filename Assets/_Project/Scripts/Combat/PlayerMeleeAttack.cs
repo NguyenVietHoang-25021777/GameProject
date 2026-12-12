@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using GameProject.Feedback;
 using GameProject.Skills;
+using GameProject.Stats;
 
 namespace GameProject.Combat
 {
@@ -21,6 +22,8 @@ namespace GameProject.Combat
         [SerializeField] private float knockbackStrength = 6.5f;
 
         private InputAction _attackAction;
+        private PlayerStats _playerStats;
+        private AudioFeedbackManager _audioFeedback;
         private float _nextAttackTime;
         private readonly HashSet<IDamageable> _hitTargets = new HashSet<IDamageable>();
 
@@ -29,6 +32,7 @@ namespace GameProject.Combat
 
         private void Awake()
         {
+            _playerStats = GetComponent<PlayerStats>();
             _attackAction = new InputAction("BasicAttack", InputActionType.Button, "<Mouse>/leftButton");
         }
 
@@ -36,6 +40,7 @@ namespace GameProject.Combat
         {
             if (_attackAction != null)
             {
+                _attackAction.performed -= HandleAttackInput;
                 _attackAction.performed += HandleAttackInput;
                 _attackAction.Enable();
             }
@@ -52,12 +57,17 @@ namespace GameProject.Combat
 
         private void OnDestroy()
         {
-            _attackAction?.Dispose();
+            if (_attackAction != null)
+            {
+                _attackAction.performed -= HandleAttackInput;
+                _attackAction.Disable();
+                _attackAction.Dispose();
+            }
         }
 
         private void HandleAttackInput(InputAction.CallbackContext ctx)
         {
-            if (InputLocked || Cursor.lockState != CursorLockMode.Locked)
+            if (InputLocked || Time.timeScale <= 0f || Cursor.lockState != CursorLockMode.Locked)
             {
                 return;
             }
@@ -71,6 +81,11 @@ namespace GameProject.Combat
         /// </summary>
         public int TryPerformAttack()
         {
+            if (_playerStats != null && !_playerStats.IsAlive)
+            {
+                return 0;
+            }
+
             if (Time.time < _nextAttackTime)
             {
                 return 0;
@@ -80,8 +95,11 @@ namespace GameProject.Combat
             OnAttackPerformed?.Invoke();
             SkillVisualEffect.SpawnMeleeSlash(transform);
 
-            AudioFeedbackManager audio = FindAnyObjectByType<AudioFeedbackManager>();
-            audio?.PlayAttackSwing();
+            if (_audioFeedback == null)
+            {
+                _audioFeedback = FindAnyObjectByType<AudioFeedbackManager>();
+            }
+            _audioFeedback?.PlayAttackSwing();
 
             Vector3 forward = transform.forward;
             forward.y = 0f;

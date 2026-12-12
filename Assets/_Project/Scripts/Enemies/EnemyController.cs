@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using GameProject.Combat;
 using GameProject.Feedback;
@@ -59,6 +60,7 @@ namespace GameProject.Enemies
 
         [Header("Attack")]
         [SerializeField] private float attackRange = 2.0f;
+        [SerializeField] private float attackVerticalTolerance = 2.5f;
         [SerializeField] private float attackDamage = 12.0f;
         [SerializeField] private float attackCooldown = 1.5f;
         [SerializeField] private float attackKnockbackToPlayer = 4.0f;
@@ -70,6 +72,9 @@ namespace GameProject.Enemies
         private CharacterController _controller;
         private Transform _playerTransform;
         private PlayerStats _playerStats;
+        private VfxFeedbackManager _vfxManager;
+        private AudioFeedbackManager _audioManager;
+        private CameraShake _cameraShake;
 
         private float _currentHealth;
         private EnemyState _state = EnemyState.Patrol;
@@ -80,6 +85,7 @@ namespace GameProject.Enemies
 
         private float _verticalVelocity;
         private Vector3 _knockbackVelocity;
+        private Vector3 _pendingMoveVelocity;
 
         private float _hitFlashTimer;
         private Color _originalBodyColor = new Color(0.55f, 0.12f, 0.14f, 1f);
@@ -91,6 +97,7 @@ namespace GameProject.Enemies
         private float _slowTimer;
         private float _slowSpeedMultiplier = 1f;
         private bool _isDying;
+        private bool _defeatReported;
         private float _currentMoveSpeed;
 
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
@@ -113,6 +120,11 @@ namespace GameProject.Enemies
 
         public void ForceAggro()
         {
+            if (!IsAlive)
+            {
+                return;
+            }
+
             if (_playerTransform == null)
             {
                 ResolvePlayer();
@@ -182,7 +194,7 @@ namespace GameProject.Enemies
 
         private void Update()
         {
-            if (!IsAlive)
+            if (!IsAlive || Time.deltaTime <= 0f)
             {
                 return;
             }
@@ -193,6 +205,7 @@ namespace GameProject.Enemies
             }
 
             _currentMoveSpeed = 0f;
+            _pendingMoveVelocity = Vector3.zero;
             UpdateStatusEffects();
             UpdateHitFlash();
             if (!IsAlive)
@@ -228,8 +241,10 @@ namespace GameProject.Enemies
                 return;
             }
 
+            float clampedMultiplier = Mathf.Clamp(speedMultiplier, 0.1f, 1f);
+            bool wasSlowed = _slowTimer > 0f;
             _slowTimer = Mathf.Max(_slowTimer, duration);
-            _slowSpeedMultiplier = Mathf.Clamp(speedMultiplier, 0.1f, 1f);
+            _slowSpeedMultiplier = wasSlowed ? Mathf.Min(_slowSpeedMultiplier, clampedMultiplier) : clampedMultiplier;
             RefreshBodyTint();
         }
 
@@ -272,21 +287,21 @@ namespace GameProject.Enemies
         {
             Vector3 hitPos = transform.position + Vector3.up * 1.0f;
 
-            VfxFeedbackManager vfx = FindAnyObjectByType<VfxFeedbackManager>();
-            if (vfx != null)
+            if (_vfxManager == null) _vfxManager = FindAnyObjectByType<VfxFeedbackManager>();
+            if (_vfxManager != null)
             {
-                vfx.SpawnHitSpark(hitPos);
+                _vfxManager.SpawnHitSpark(hitPos);
             }
             else
             {
                 SkillVisualEffect.SpawnHitSpark(hitPos);
             }
 
-            AudioFeedbackManager audio = FindAnyObjectByType<AudioFeedbackManager>();
-            audio?.PlayHitImpact();
+            if (_audioManager == null) _audioManager = FindAnyObjectByType<AudioFeedbackManager>();
+            _audioManager?.PlayHitImpact();
 
-            CameraShake shake = FindAnyObjectByType<CameraShake>();
-            shake?.Shake(0.1f, 0.08f);
+            if (_cameraShake == null) _cameraShake = FindAnyObjectByType<CameraShake>();
+            _cameraShake?.Shake(0.1f, 0.08f);
         }
 
         private void ResolvePlayer()
@@ -335,6 +350,7 @@ namespace GameProject.Enemies
 
             bool hasValidTarget = _playerTransform != null && _playerStats != null && _playerStats.IsAlive;
             float distToPlayer = hasValidTarget ? HorizontalDistance(transform.position, _playerTransform.position) : float.MaxValue;
+            float verticalDiff = hasValidTarget ? Mathf.Abs(transform.position.y - _playerTransform.position.y) : float.MaxValue;
 
             switch (_state)
             {
@@ -355,7 +371,7 @@ namespace GameProject.Enemies
                         break;
                     }
 
-                    if (distToPlayer <= attackRange)
+                    if (distToPlayer <= attackRange && verticalDiff <= attackVerticalTolerance)
                     {
                         _state = EnemyState.Attack;
                         break;
@@ -378,7 +394,7 @@ namespace GameProject.Enemies
                     }
 
                     FaceTarget(_playerTransform.position);
-                    if (_attackCooldownTimer <= 0f)
+                    if (_attackCooldownTimer <= 0f && verticalDiff <= attackVerticalTolerance)
                     {
                         PerformAttack();
                     }
@@ -424,7 +440,7 @@ namespace GameProject.Enemies
             FaceDirection(dir);
             float effectiveSpeed = speed * CurrentSpeedMultiplier;
             _currentMoveSpeed = effectiveSpeed;
-            _controller.Move(dir * (effectiveSpeed * Time.deltaTime));
+            _pendingMoveVelocity = dir * effectiveSpeed;
         }
 
         private void FaceTarget(Vector3 worldTarget)
@@ -453,7 +469,7 @@ namespace GameProject.Enemies
 
             SkillVisualEffect.SpawnEnemyAttackFlash(transform);
 
-            if (_playerStats != null && _playerStats.IsAlive)
+            if (_playerStats != null && _playerTransform != null && _playerStats.IsAlive)
             {
                 Vector3 knockDir = _playerTransform.position - transform.position;
                 knockDir.y = 0f;
@@ -483,7 +499,9 @@ namespace GameProject.Enemies
                 _knockbackVelocity = Vector3.zero;
             }
 
-            Vector3 motion = _knockbackVelocity + Vector3.up * _verticalVelocity;
+            // Combine AI horizontal locomotion, knockback, and gravity into a single CharacterController.Move
+            // so isGrounded remains accurate every frame instead of being cleared by a horizontal-only Move.
+            Vector3 motion = _pendingMoveVelocity + _knockbackVelocity + Vector3.up * _verticalVelocity;
             _controller.Move(motion * Time.deltaTime);
         }
 
@@ -529,6 +547,8 @@ namespace GameProject.Enemies
 
                 if (_burnTimer <= 0f)
                 {
+                    _burnDps = 0f;
+                    _burnTickTimer = 0f;
                     tintNeedsRefresh = true;
                 }
             }
@@ -606,8 +626,14 @@ namespace GameProject.Enemies
 
             _isDying = true;
             _burnTimer = 0f;
+            _burnDps = 0f;
+            _burnTickTimer = 0f;
             _slowTimer = 0f;
+            _slowSpeedMultiplier = 1f;
             _currentMoveSpeed = 0f;
+            _pendingMoveVelocity = Vector3.zero;
+
+            ReportDefeatToWorldState();
 
             if (_controller != null)
             {
@@ -628,13 +654,14 @@ namespace GameProject.Enemies
             StartCoroutine(DeathSequenceRoutine());
         }
 
-        private IEnumerator DeathSequenceRoutine()
+        private void ReportDefeatToWorldState()
         {
-            if (deathAnimationDuration > 0f)
+            if (_defeatReported)
             {
-                yield return new WaitForSeconds(deathAnimationDuration);
+                return;
             }
 
+            _defeatReported = true;
             WorldStateManager worldState = WorldStateManager.Resolve();
             if (worldState != null)
             {
@@ -643,6 +670,31 @@ namespace GameProject.Enemies
                 {
                     worldState.IncrementInt("ambush_enemies_defeated", 1);
                 }
+            }
+        }
+
+        private IEnumerator DeathSequenceRoutine()
+        {
+            if (deathAnimationDuration > 0f)
+            {
+                float flashWait = _hitFlashTimer > 0f ? Mathf.Min(_hitFlashTimer, deathAnimationDuration) : 0f;
+                if (flashWait > 0f)
+                {
+                    yield return new WaitForSeconds(flashWait);
+                    _hitFlashTimer = 0f;
+                    RefreshBodyTint();
+                }
+
+                float remainingWait = deathAnimationDuration - flashWait;
+                if (remainingWait > 0f)
+                {
+                    yield return new WaitForSeconds(remainingWait);
+                }
+            }
+            else if (_hitFlashTimer > 0f)
+            {
+                _hitFlashTimer = 0f;
+                RefreshBodyTint();
             }
 
             SkillVisualEffect.SpawnHitSpark(transform.position + Vector3.up * 1.0f);
@@ -679,29 +731,41 @@ namespace GameProject.Enemies
         private GameObject PickShardPrefab()
         {
             MovementComboDetector detector = FindAnyObjectByType<MovementComboDetector>();
+            List<GameObject> validCandidates = new List<GameObject>();
+            List<GameObject> lockedCandidates = new List<GameObject>();
 
-            // Prefer dropping a shard whose effect is still locked so players unlock new elements cleanly
-            if (detector != null)
+            for (int i = 0; i < skillShardPrefabs.Length; i++)
             {
-                var lockedCandidates = new System.Collections.Generic.List<GameObject>();
-                for (int i = 0; i < skillShardPrefabs.Length; i++)
+                GameObject candidate = skillShardPrefabs[i];
+                if (candidate == null)
                 {
-                    GameObject candidate = skillShardPrefabs[i];
-                    if (candidate == null) continue;
+                    continue;
+                }
+
+                validCandidates.Add(candidate);
+
+                if (detector != null)
+                {
                     SkillShardPickup pickup = candidate.GetComponent<SkillShardPickup>();
                     if (pickup != null && !detector.IsEffectUnlocked(pickup.EffectToUnlock))
                     {
                         lockedCandidates.Add(candidate);
                     }
                 }
-
-                if (lockedCandidates.Count > 0)
-                {
-                    return lockedCandidates[Random.Range(0, lockedCandidates.Count)];
-                }
             }
 
-            return skillShardPrefabs[Random.Range(0, skillShardPrefabs.Length)];
+            // Prefer dropping a shard whose effect is still locked so players unlock new elements cleanly
+            if (lockedCandidates.Count > 0)
+            {
+                return lockedCandidates[Random.Range(0, lockedCandidates.Count)];
+            }
+
+            if (validCandidates.Count > 0)
+            {
+                return validCandidates[Random.Range(0, validCandidates.Count)];
+            }
+
+            return null;
         }
 
         private static float HorizontalDistance(Vector3 a, Vector3 b)

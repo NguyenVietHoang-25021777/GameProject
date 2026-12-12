@@ -14,7 +14,7 @@ namespace GameProject.Interaction
         [SerializeField] private DialogueUiController dialogueUi;
 
         public string InteractionName => npcDisplayName;
-        public bool CanInteract => dialogueData != null && (dialogueUi == null || !dialogueUi.IsOpen);
+        public bool CanInteract => enabled && gameObject.activeInHierarchy && dialogueData != null && (dialogueUi == null || !dialogueUi.IsOpen);
         public Transform InteractionTransform => transform;
 
         private void Awake()
@@ -37,6 +37,11 @@ namespace GameProject.Interaction
                 dialogueUi = FindAnyObjectByType<DialogueUiController>();
             }
 
+            if (dialogueUi == null || dialogueUi.IsOpen)
+            {
+                return;
+            }
+
             if (interactor != null)
             {
                 Vector3 toPlayer = interactor.transform.position - transform.position;
@@ -47,10 +52,7 @@ namespace GameProject.Interaction
                 }
             }
 
-            if (dialogueUi != null)
-            {
-                dialogueUi.StartDialogue(dialogueData);
-            }
+            dialogueUi.StartDialogue(dialogueData);
         }
     }
 }

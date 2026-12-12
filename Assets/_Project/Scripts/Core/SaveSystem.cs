@@ -28,8 +28,16 @@ namespace GameProject.Core
     /// Survives scene loads via DontDestroyOnLoad, supports F5 Quick Save / F9 Quick Load,
     /// and automatically saves & restores PlayerStats, CustomSkillData, and WorldStateManager across portals.
     /// </summary>
+    [DefaultExecutionOrder(-95)]
     public class SaveSystem : MonoBehaviour
     {
+        public static SaveSystem Instance { get; private set; }
+
+        public static SaveSystem Resolve()
+        {
+            return Instance != null ? Instance : FindAnyObjectByType<SaveSystem>();
+        }
+
         [Header("Save File")]
         [SerializeField] private string saveFileName = "gameproject_save.json";
 
@@ -41,27 +49,59 @@ namespace GameProject.Core
         private string _pendingToastDetail;
         private bool _isPersistentInstance;
 
-        public string SaveFilePath => Path.Combine(Application.persistentDataPath, saveFileName);
+        public string SaveFilePath
+        {
+            get
+            {
+                string safeName = string.IsNullOrWhiteSpace(saveFileName) ? "gameproject_save.json" : saveFileName;
+                return Path.Combine(Application.persistentDataPath, safeName);
+            }
+        }
 
         private void Awake()
         {
             // Keep a single persistent SaveSystem across scene loads
+            if (Instance != null && Instance != this)
+            {
+                DestroyDuplicate();
+                return;
+            }
+
             SaveSystem[] all = FindObjectsByType<SaveSystem>(FindObjectsInactive.Include);
             for (int i = 0; i < all.Length; i++)
             {
                 if (all[i] != this && all[i]._isPersistentInstance)
                 {
-                    gameObject.SetActive(false);
-                    Destroy(gameObject);
+                    DestroyDuplicate();
                     return;
                 }
             }
 
+            if (transform.parent != null)
+            {
+                transform.SetParent(null);
+            }
+
+            Instance = this;
             _isPersistentInstance = true;
             DontDestroyOnLoad(gameObject);
 
             _quickSaveAction = new InputAction("QuickSave", InputActionType.Button, "<Keyboard>/f5");
             _quickLoadAction = new InputAction("QuickLoad", InputActionType.Button, "<Keyboard>/f9");
+        }
+
+        private void DestroyDuplicate()
+        {
+            enabled = false;
+            if (GetComponents<Component>().Length <= 2)
+            {
+                gameObject.SetActive(false);
+                Destroy(gameObject);
+            }
+            else
+            {
+                Destroy(this);
+            }
         }
 
         private void OnEnable()
@@ -71,16 +111,19 @@ namespace GameProject.Core
                 return;
             }
 
+            SceneManager.sceneLoaded -= OnSceneLoaded;
             SceneManager.sceneLoaded += OnSceneLoaded;
 
             if (_quickSaveAction != null)
             {
+                _quickSaveAction.performed -= OnQuickSavePerformed;
                 _quickSaveAction.performed += OnQuickSavePerformed;
                 _quickSaveAction.Enable();
             }
 
             if (_quickLoadAction != null)
             {
+                _quickLoadAction.performed -= OnQuickLoadPerformed;
                 _quickLoadAction.performed += OnQuickLoadPerformed;
                 _quickLoadAction.Enable();
             }
@@ -110,13 +153,77 @@ namespace GameProject.Core
 
         private void OnDestroy()
         {
-            _quickSaveAction?.Dispose();
-            _quickLoadAction?.Dispose();
+            if (_isPersistentInstance)
+            {
+                SceneManager.sceneLoaded -= OnSceneLoaded;
+            }
+
+            if (_quickSaveAction != null)
+            {
+                _quickSaveAction.performed -= OnQuickSavePerformed;
+                _quickSaveAction.Disable();
+                _quickSaveAction.Dispose();
+                _quickSaveAction = null;
+            }
+
+            if (_quickLoadAction != null)
+            {
+                _quickLoadAction.performed -= OnQuickLoadPerformed;
+                _quickLoadAction.Disable();
+                _quickLoadAction.Dispose();
+                _quickLoadAction = null;
+            }
+
+            if (Instance == this)
+            {
+                Instance = null;
+            }
+        }
+
+        private bool IsQuickActionBlocked()
+        {
+            string activeScene = SceneManager.GetActiveScene().name;
+            if (string.IsNullOrWhiteSpace(activeScene) || activeScene == "MainMenu")
+            {
+                return true;
+            }
+
+            PauseMenuController pauseMenu = FindAnyObjectByType<PauseMenuController>();
+            if (pauseMenu != null && pauseMenu.IsPaused)
+            {
+                return true;
+            }
+
+            DialogueUiController dialogueUi = FindAnyObjectByType<DialogueUiController>();
+            if (dialogueUi != null && dialogueUi.IsOpen)
+            {
+                return true;
+            }
+
+            SkillCreatorController skillCreator = FindAnyObjectByType<SkillCreatorController>();
+            if (skillCreator != null && skillCreator.IsOpen)
+            {
+                return true;
+            }
+
+            GameOverController gameOver = FindAnyObjectByType<GameOverController>();
+            if (gameOver != null && gameOver.IsGameOver)
+            {
+                return true;
+            }
+
+            PlayerStats stats = FindAnyObjectByType<PlayerStats>();
+            if (stats == null || !stats.IsAlive)
+            {
+                return true;
+            }
+
+            return false;
         }
 
         private void OnQuickSavePerformed(InputAction.CallbackContext ctx)
         {
-            if (SceneManager.GetActiveScene().name == "MainMenu")
+            if (IsQuickActionBlocked())
             {
                 return;
             }
@@ -126,7 +233,7 @@ namespace GameProject.Core
 
         private void OnQuickLoadPerformed(InputAction.CallbackContext ctx)
         {
-            if (SceneManager.GetActiveScene().name == "MainMenu")
+            if (IsQuickActionBlocked())
             {
                 return;
             }
@@ -188,6 +295,12 @@ namespace GameProject.Core
                     File.Delete(SaveFilePath);
                 }
 
+                string tempPath = SaveFilePath + ".tmp";
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+
                 return true;
             }
             catch (Exception ex)
@@ -233,7 +346,7 @@ namespace GameProject.Core
             }
 
             Time.timeScale = 1f;
-            return LoadGame(showNotification: true);
+            return LoadGame(showNotification: true, forceReloadScene: true);
         }
 
         /// <summary>
@@ -241,36 +354,40 @@ namespace GameProject.Core
         /// </summary>
         public bool SaveGame(bool showNotification = true, string overrideSceneName = null)
         {
-            GameSaveData data = CaptureCurrentState(overrideSceneName);
-            try
+            string targetScene = !string.IsNullOrWhiteSpace(overrideSceneName)
+                ? overrideSceneName
+                : SceneManager.GetActiveScene().name;
+
+            if (string.IsNullOrWhiteSpace(targetScene) || targetScene == "MainMenu")
             {
-                string json = JsonUtility.ToJson(data, prettyPrint: true);
-                string dir = Path.GetDirectoryName(SaveFilePath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
-
-                File.WriteAllText(SaveFilePath, json);
-
-                if (showNotification)
-                {
-                    ShowHudToast("HỆ THỐNG LƯU TRỮ", "ĐÃ LƯU GAME", $"F5 Lưu nhanh  •  {data.equippedSkills.Count} chiêu thức");
-                }
-
-                return true;
-            }
-            catch (Exception ex)
-            {
-                Debug.LogError($"[SaveSystem] Failed to save JSON: {ex.Message}");
                 return false;
             }
+
+            PlayerStats stats = FindAnyObjectByType<PlayerStats>();
+            if (stats != null && !stats.IsAlive)
+            {
+                return false;
+            }
+
+            GameSaveData data = CaptureCurrentState(targetScene);
+            if (!WriteSaveDataToDisk(data))
+            {
+                return false;
+            }
+
+            if (showNotification)
+            {
+                int skillCount = data.equippedSkills != null ? data.equippedSkills.Count : 0;
+                ShowHudToast("HỆ THỐNG LƯU TRỮ", "ĐÃ LƯU GAME", $"F5 Lưu nhanh  •  {skillCount} chiêu thức");
+            }
+
+            return true;
         }
 
         /// <summary>
-        /// Loads saved JSON from disk and applies it to the current scene (or switches to the saved scene).
+        /// Loads saved JSON from disk and applies it to the current scene (or switches/reloads the saved scene).
         /// </summary>
-        public bool LoadGame(bool showNotification = true)
+        public bool LoadGame(bool showNotification = true, bool forceReloadScene = false)
         {
             if (!File.Exists(SaveFilePath))
             {
@@ -284,15 +401,40 @@ namespace GameProject.Core
             try
             {
                 string json = File.ReadAllText(SaveFilePath);
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    return false;
+                }
+
                 GameSaveData data = JsonUtility.FromJson<GameSaveData>(json);
                 if (data == null)
                 {
                     return false;
                 }
 
-                string activeScene = SceneManager.GetActiveScene().name;
-                if (!string.IsNullOrWhiteSpace(data.sceneName) && data.sceneName != activeScene)
+                if (!string.IsNullOrWhiteSpace(data.sceneName) &&
+                    (data.sceneName == "MainMenu" || !Application.CanStreamedLevelBeLoaded(data.sceneName)))
                 {
+                    Debug.LogError($"[SaveSystem] Cannot load save: scene '{data.sceneName}' is invalid or missing from Build Settings.");
+                    if (showNotification)
+                    {
+                        ShowHudToast("HỆ THỐNG LƯU TRỮ", "BẢN LƯU KHÔNG HỢP LỆ", $"Không tìm thấy khu vực: {data.sceneName}");
+                    }
+                    return false;
+                }
+
+                string activeScene = SceneManager.GetActiveScene().name;
+                PlayerStats stats = FindAnyObjectByType<PlayerStats>();
+                GameOverController gameOver = FindAnyObjectByType<GameOverController>();
+                bool needsSceneReload = !string.IsNullOrWhiteSpace(data.sceneName) &&
+                    (forceReloadScene ||
+                     data.sceneName != activeScene ||
+                     (stats != null && !stats.IsAlive) ||
+                     (gameOver != null && gameOver.IsGameOver));
+
+                if (needsSceneReload)
+                {
+                    Time.timeScale = 1f;
                     _pendingSceneRestore = data;
                     _pendingToastTitle = showNotification ? "ĐÃ TẢI LẠI GAME" : null;
                     _pendingToastDetail = showNotification ? $"F9 Tải nhanh  •  Khu vực: {data.sceneName}" : null;
@@ -304,7 +446,8 @@ namespace GameProject.Core
 
                 if (showNotification)
                 {
-                    ShowHudToast("HỆ THỐNG LƯU TRỮ", "ĐÃ TẢI LẠI GAME", $"F9 Tải nhanh  •  HP {Mathf.CeilToInt(data.currentHealth)} | {data.equippedSkills.Count} chiêu thức");
+                    int skillCount = data.equippedSkills != null ? data.equippedSkills.Count : 0;
+                    ShowHudToast("HỆ THỐNG LƯU TRỮ", "ĐÃ TẢI LẠI GAME", $"F9 Tải nhanh  •  HP {Mathf.CeilToInt(data.currentHealth)} | {skillCount} chiêu thức");
                 }
 
                 return true;
@@ -326,8 +469,25 @@ namespace GameProject.Core
                 return;
             }
 
+            if (!Application.CanStreamedLevelBeLoaded(targetSceneName))
+            {
+                Debug.LogError($"[SaveSystem] Cannot transition: scene '{targetSceneName}' is not in Build Settings.");
+                return;
+            }
+
+            Time.timeScale = 1f;
+
+            if (targetSceneName == "MainMenu")
+            {
+                _pendingSceneRestore = null;
+                _pendingToastTitle = null;
+                _pendingToastDetail = null;
+                SceneManager.LoadScene(targetSceneName);
+                return;
+            }
+
             GameSaveData snapshot = CaptureCurrentState(overrideSceneName: targetSceneName);
-            SaveGame(showNotification: false, overrideSceneName: targetSceneName);
+            WriteSaveDataToDisk(snapshot);
 
             _pendingSceneRestore = snapshot;
             _pendingToastTitle = "ĐÃ LƯU & CHUYỂN VÙNG";
@@ -336,6 +496,30 @@ namespace GameProject.Core
                 : $"Khu vực hiện tại: {destinationLabel}";
 
             SceneManager.LoadScene(targetSceneName);
+        }
+
+        private bool WriteSaveDataToDisk(GameSaveData data)
+        {
+            try
+            {
+                string json = JsonUtility.ToJson(data, prettyPrint: true);
+                string dir = Path.GetDirectoryName(SaveFilePath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                string tempPath = SaveFilePath + ".tmp";
+                File.WriteAllText(tempPath, json);
+                File.Copy(tempPath, SaveFilePath, overwrite: true);
+                File.Delete(tempPath);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SaveSystem] Failed to save JSON: {ex.Message}");
+                return false;
+            }
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -352,6 +536,11 @@ namespace GameProject.Core
             _pendingSceneRestore = null;
             _pendingToastTitle = null;
             _pendingToastDetail = null;
+
+            if (scene.name == "MainMenu")
+            {
+                return;
+            }
 
             ApplyStateToCurrentScene(dataToApply);
 
@@ -403,7 +592,8 @@ namespace GameProject.Core
             PlayerStats stats = FindAnyObjectByType<PlayerStats>();
             if (stats != null)
             {
-                stats.RestoreValues(data.currentHealth, data.currentStamina);
+                float restoredHealth = data.currentHealth > 0f ? data.currentHealth : stats.MaxHealth;
+                stats.RestoreValues(restoredHealth, data.currentStamina);
             }
 
             MovementComboDetector detector = FindAnyObjectByType<MovementComboDetector>();

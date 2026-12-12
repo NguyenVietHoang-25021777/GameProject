@@ -7,6 +7,7 @@ using GameProject.Combat;
 using GameProject.Interaction;
 using GameProject.Player;
 using GameProject.Skills;
+using GameProject.Stats;
 using GameProject.World;
 
 namespace GameProject.UI
@@ -26,9 +27,13 @@ namespace GameProject.UI
         [SerializeField] private MovementComboDetector comboDetector;
         [SerializeField] private PlayerMeleeAttack meleeAttack;
         [SerializeField] private PlayerInteractor playerInteractor;
+        [SerializeField] private PlayerStats playerStats;
         [SerializeField] private SkillCreatorController skillCreator;
+        [SerializeField] private PauseMenuController pauseMenu;
+        [SerializeField] private GameOverController gameOver;
 
         private UIDocument _uiDocument;
+        private VisualElement _boundRoot;
         private VisualElement _overlay;
         private Label _speakerLabel;
         private Label _bodyLabel;
@@ -56,19 +61,45 @@ namespace GameProject.UI
             ResolveReferences();
             CacheUiElements();
 
-            _escapeCloseAction.performed += OnEscapePressed;
-            _escapeCloseAction.Enable();
+            if (_escapeCloseAction != null)
+            {
+                _escapeCloseAction.performed += OnEscapePressed;
+                _escapeCloseAction.Enable();
+            }
 
-            CloseDialogue();
+            HideOverlayOnly();
+        }
+
+        private void Start()
+        {
+            ResolveReferences();
+            if (_overlay == null || _choicesContainer == null || _boundRoot != Root)
+            {
+                CacheUiElements();
+            }
+
+            if (!_isOpen)
+            {
+                HideOverlayOnly();
+            }
         }
 
         private void OnDisable()
         {
+            if (_isOpen)
+            {
+                CloseInternal(restoreCursor: false);
+            }
+
             if (_escapeCloseAction != null)
             {
                 _escapeCloseAction.performed -= OnEscapePressed;
                 _escapeCloseAction.Disable();
             }
+
+            _boundRoot = null;
+            _overlay = null;
+            _choicesContainer = null;
         }
 
         private void OnDestroy()
@@ -84,7 +115,17 @@ namespace GameProject.UI
             }
 
             ResolveReferences();
-            if (_overlay == null || _choicesContainer == null)
+            if (IsBlockedByHigherModal())
+            {
+                return;
+            }
+
+            if (skillCreator != null && skillCreator.IsOpen)
+            {
+                skillCreator.SetOpen(false);
+            }
+
+            if (_overlay == null || _choicesContainer == null || _boundRoot != Root)
             {
                 CacheUiElements();
             }
@@ -107,11 +148,36 @@ namespace GameProject.UI
 
         public void CloseDialogue()
         {
+            if (!_isOpen)
+            {
+                HideOverlayOnly();
+                return;
+            }
+
+            CloseInternal(restoreCursor: true);
+        }
+
+        private void HideOverlayOnly()
+        {
+            _isOpen = false;
             _activeDialogue = null;
             _currentNode = null;
             _visibleChoices.Clear();
             _choicesContainer?.Clear();
-            SetOpenState(false);
+
+            if (_overlay != null)
+            {
+                _overlay.AddToClassList("dialogue-overlay--hidden");
+            }
+        }
+
+        private void CloseInternal(bool restoreCursor)
+        {
+            _activeDialogue = null;
+            _currentNode = null;
+            _visibleChoices.Clear();
+            _choicesContainer?.Clear();
+            SetOpenState(false, restoreCursor);
         }
 
         /// <summary>
@@ -152,9 +218,16 @@ namespace GameProject.UI
             _currentNode = node;
             _visibleChoices.Clear();
 
+            if (_overlay == null || _choicesContainer == null || _boundRoot != Root)
+            {
+                CacheUiElements();
+            }
+
             string speaker = !string.IsNullOrWhiteSpace(node.speakerOverride)
                 ? node.speakerOverride
-                : (_activeDialogue != null ? _activeDialogue.speakerName : "NPC");
+                : (_activeDialogue != null && !string.IsNullOrWhiteSpace(_activeDialogue.speakerName)
+                    ? _activeDialogue.speakerName
+                    : "NPC");
 
             if (_speakerLabel != null)
             {
@@ -163,12 +236,7 @@ namespace GameProject.UI
 
             if (_bodyLabel != null)
             {
-                _bodyLabel.text = node.bodyText;
-            }
-
-            if (_choicesContainer == null)
-            {
-                CacheUiElements();
+                _bodyLabel.text = node.bodyText ?? string.Empty;
             }
 
             _choicesContainer?.Clear();
@@ -192,7 +260,7 @@ namespace GameProject.UI
                     if (_choicesContainer != null)
                     {
                         Button btn = new Button(() => SelectChoice(choiceIndex));
-                        btn.text = choice.choiceText;
+                        btn.text = string.IsNullOrWhiteSpace(choice.choiceText) ? "Tiếp tục" : choice.choiceText;
                         btn.AddToClassList("dialogue-choice-btn");
                         _choicesContainer.Add(btn);
                     }
@@ -208,7 +276,7 @@ namespace GameProject.UI
             }
         }
 
-        private void SetOpenState(bool open)
+        private void SetOpenState(bool open, bool restoreCursor = true)
         {
             _isOpen = open;
 
@@ -217,23 +285,56 @@ namespace GameProject.UI
                 _overlay.EnableInClassList("dialogue-overlay--hidden", !_isOpen);
             }
 
-            if (playerController != null) playerController.InputLocked = _isOpen;
-            if (cameraController != null) cameraController.InputLocked = _isOpen;
-            if (comboDetector != null) comboDetector.InputLocked = _isOpen;
-            if (meleeAttack != null) meleeAttack.InputLocked = _isOpen;
-            if (playerInteractor != null) playerInteractor.InputLocked = _isOpen;
-            if (skillCreator != null) skillCreator.ExternalLock = _isOpen;
-
             if (_isOpen)
             {
+                if (playerController != null) playerController.InputLocked = true;
+                if (cameraController != null) cameraController.InputLocked = true;
+                if (comboDetector != null)
+                {
+                    comboDetector.InputLocked = true;
+                    comboDetector.ClearBuffer();
+                }
+                if (meleeAttack != null) meleeAttack.InputLocked = true;
+                if (playerInteractor != null) playerInteractor.InputLocked = true;
+                if (skillCreator != null) skillCreator.ExternalLock = true;
+
                 UnityEngine.Cursor.lockState = CursorLockMode.None;
                 UnityEngine.Cursor.visible = true;
+                return;
             }
-            else
+
+            if (HasOtherBlockingModalOpen())
             {
+                return;
+            }
+
+            if (playerController != null) playerController.InputLocked = false;
+            if (comboDetector != null) comboDetector.InputLocked = false;
+            if (meleeAttack != null) meleeAttack.InputLocked = false;
+            if (playerInteractor != null) playerInteractor.InputLocked = false;
+            if (skillCreator != null) skillCreator.ExternalLock = false;
+
+            if (restoreCursor)
+            {
+                if (cameraController != null) cameraController.InputLocked = false;
                 UnityEngine.Cursor.lockState = CursorLockMode.Locked;
                 UnityEngine.Cursor.visible = false;
             }
+        }
+
+        private bool IsBlockedByHigherModal()
+        {
+            if (pauseMenu != null && pauseMenu.IsPaused) return true;
+            if (gameOver != null && gameOver.IsGameOver) return true;
+            if (playerStats != null && !playerStats.IsAlive) return true;
+            return false;
+        }
+
+        private bool HasOtherBlockingModalOpen()
+        {
+            if (IsBlockedByHigherModal()) return true;
+            if (skillCreator != null && skillCreator.IsOpen) return true;
+            return false;
         }
 
         private void OnEscapePressed(InputAction.CallbackContext ctx)
@@ -258,8 +359,7 @@ namespace GameProject.UI
                 return;
             }
 
-            root.pickingMode = PickingMode.Ignore;
-
+            _boundRoot = root;
             root.pickingMode = PickingMode.Ignore;
 
             _overlay = root.Q<VisualElement>("dialogue-overlay");
@@ -276,7 +376,10 @@ namespace GameProject.UI
             if (comboDetector == null) comboDetector = FindAnyObjectByType<MovementComboDetector>();
             if (meleeAttack == null) meleeAttack = FindAnyObjectByType<PlayerMeleeAttack>();
             if (playerInteractor == null) playerInteractor = FindAnyObjectByType<PlayerInteractor>();
+            if (playerStats == null) playerStats = FindAnyObjectByType<PlayerStats>();
             if (skillCreator == null) skillCreator = FindAnyObjectByType<SkillCreatorController>();
+            if (pauseMenu == null) pauseMenu = FindAnyObjectByType<PauseMenuController>();
+            if (gameOver == null) gameOver = FindAnyObjectByType<GameOverController>();
         }
     }
 }

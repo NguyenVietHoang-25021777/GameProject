@@ -20,6 +20,7 @@ namespace GameProject.World
         [SerializeField] private bool playRevealVfx = true;
 
         private WorldStateManager _worldState;
+        private bool _isSubscribed;
         private bool _wasVisible;
 
         public GameObject TargetObject => targetObject;
@@ -34,11 +35,7 @@ namespace GameProject.World
 
         private void Start()
         {
-            if (_worldState == null)
-            {
-                Subscribe();
-            }
-
+            Subscribe();
             EvaluateAndApply(allowVfx: false);
         }
 
@@ -47,30 +44,37 @@ namespace GameProject.World
             Unsubscribe();
         }
 
+        private void OnDestroy()
+        {
+            Unsubscribe();
+        }
+
         public bool IsConditionMet()
         {
-            if (_worldState == null)
-            {
-                _worldState = WorldStateManager.Resolve();
-            }
-
-            if (_worldState == null || string.IsNullOrEmpty(requiredKey))
+            WorldStateManager state = _worldState != null ? _worldState : WorldStateManager.Resolve();
+            if (state == null || string.IsNullOrEmpty(requiredKey))
             {
                 return false;
             }
 
-            if (_worldState.GetInt(requiredKey, 0) == requiredValue)
+            if (state.GetInt(requiredKey, 0) == requiredValue)
             {
                 return true;
             }
 
-            return acceptMatchingFlag && requiredValue == 1 && _worldState.HasFlag(requiredKey);
+            return acceptMatchingFlag && requiredValue == 1 && state.HasFlag(requiredKey);
         }
 
         public void EvaluateAndApply(bool allowVfx = true)
         {
             if (targetObject == null)
             {
+                return;
+            }
+
+            if (targetObject == gameObject)
+            {
+                Debug.LogWarning($"[WorldConditionVisibility] '{name}' targets itself; place this component on an active parent controller instead.");
                 return;
             }
 
@@ -92,20 +96,31 @@ namespace GameProject.World
 
         private void Subscribe()
         {
-            _worldState = WorldStateManager.Resolve();
+            WorldStateManager resolved = WorldStateManager.Resolve();
+            if (_isSubscribed && _worldState == resolved)
+            {
+                return;
+            }
+
+            Unsubscribe();
+
+            _worldState = resolved;
             if (_worldState != null)
             {
-                _worldState.OnWorldStateChanged -= HandleWorldStateChanged;
                 _worldState.OnWorldStateChanged += HandleWorldStateChanged;
+                _isSubscribed = true;
             }
         }
 
         private void Unsubscribe()
         {
-            if (_worldState != null)
+            if (_worldState != null && _isSubscribed)
             {
                 _worldState.OnWorldStateChanged -= HandleWorldStateChanged;
             }
+
+            _worldState = null;
+            _isSubscribed = false;
         }
 
         private void HandleWorldStateChanged(string key, int value)

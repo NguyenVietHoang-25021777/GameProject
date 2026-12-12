@@ -55,9 +55,23 @@ namespace GameProject.Feedback
 
             GameObject instance = Object.Instantiate(prefab, position, rotation, parent);
             ParticleSystem ps = instance.GetComponent<ParticleSystem>();
-            if (ps != null && !ps.isPlaying)
+            if (ps == null)
             {
-                ps.Play(withChildren: true);
+                ps = instance.GetComponentInChildren<ParticleSystem>();
+            }
+
+            if (ps != null)
+            {
+                if (!ps.isPlaying)
+                {
+                    ps.Play(withChildren: true);
+                }
+
+                ParticleSystem.MainModule main = ps.main;
+                if (!main.loop && main.stopAction != ParticleSystemStopAction.Destroy)
+                {
+                    Object.Destroy(instance, main.duration + main.startLifetime.constantMax + 0.5f);
+                }
             }
 
             return instance;

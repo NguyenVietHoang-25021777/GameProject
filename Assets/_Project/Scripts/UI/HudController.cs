@@ -35,6 +35,7 @@ namespace GameProject.UI
         private const string PromptHiddenClass = "interact-prompt--hidden";
 
         private UIDocument _uiDocument;
+        private VisualElement _boundRoot;
         private VisualElement _hpFill;
         private Label _hpValueLabel;
         private VisualElement _staminaFill;
@@ -59,6 +60,7 @@ namespace GameProject.UI
         private bool _isSkillsSubscribed;
         private bool _isInteractorSubscribed;
         private bool _isQuestSubscribed;
+        private bool _hasStarted;
         private float _bannerTimer;
 
         public VisualElement Root => _uiDocument != null ? _uiDocument.rootVisualElement : null;
@@ -71,27 +73,42 @@ namespace GameProject.UI
         private void OnEnable()
         {
             CacheUiElements();
-            BindPlayerStats();
-            BindComboDetector();
-            BindInteractor();
-            BindQuestTracker();
+            BindPlayerStats(syncValues: _hasStarted);
+            BindComboDetector(syncValues: _hasStarted);
+            BindInteractor(syncValues: _hasStarted);
+            BindQuestTracker(syncValues: _hasStarted);
         }
 
         private void Start()
         {
-            if (!_isStatsSubscribed) BindPlayerStats();
+            _hasStarted = true;
+            EnsureUiCached();
+
+            if (!_isStatsSubscribed || playerStats == null) BindPlayerStats(syncValues: true);
             else if (playerStats != null)
             {
                 SetHealth(playerStats.CurrentHealth, playerStats.MaxHealth);
                 SetStamina(playerStats.CurrentStamina, playerStats.MaxStamina);
             }
 
-            if (!_isSkillsSubscribed) BindComboDetector();
-            else if (comboDetector != null) RefreshSkillsLegend(comboDetector.EquippedSkills);
+            if (!_isSkillsSubscribed || comboDetector == null) BindComboDetector(syncValues: true);
+            else if (comboDetector != null)
+            {
+                RefreshSkillsLegend(comboDetector.EquippedSkills);
+                UpdateComboBufferDisplay(comboDetector.CurrentBuffer);
+            }
 
-            if (!_isInteractorSubscribed) BindInteractor();
-            if (!_isQuestSubscribed) BindQuestTracker();
-            else if (questTracker != null) UpdateQuestDisplay(questTracker.CurrentQuest);
+            if (!_isInteractorSubscribed || playerInteractor == null) BindInteractor(syncValues: true);
+            else if (playerInteractor != null)
+            {
+                UpdateInteractPrompt(playerInteractor.CurrentTarget);
+            }
+
+            if (!_isQuestSubscribed || questTracker == null) BindQuestTracker(syncValues: true);
+            else if (questTracker != null)
+            {
+                UpdateQuestDisplay(questTracker.CurrentQuest);
+            }
         }
 
         private void OnDisable()
@@ -100,6 +117,7 @@ namespace GameProject.UI
             UnbindComboDetector();
             UnbindInteractor();
             UnbindQuestTracker();
+            _boundRoot = null;
         }
 
         private void Update()
@@ -116,6 +134,7 @@ namespace GameProject.UI
 
         public void SetHealth(float current, float max)
         {
+            EnsureUiCached();
             float safeMax = Mathf.Max(1f, max);
             float clamped = Mathf.Clamp(current, 0f, safeMax);
             float percent = (clamped / safeMax) * 100f;
@@ -135,6 +154,7 @@ namespace GameProject.UI
 
         public void SetStamina(float current, float max)
         {
+            EnsureUiCached();
             float safeMax = Mathf.Max(1f, max);
             float clamped = Mathf.Clamp(current, 0f, safeMax);
             float percent = (clamped / safeMax) * 100f;
@@ -154,6 +174,7 @@ namespace GameProject.UI
 
         public void ShowCustomBanner(string kicker, string title, string detail, float duration = 3.2f)
         {
+            EnsureUiCached();
             if (_skillBanner == null)
             {
                 return;
@@ -165,13 +186,13 @@ namespace GameProject.UI
             if (_skillBannerKicker != null)
             {
                 _skillBannerKicker.RemoveFromClassList(KickerWarningClass);
-                _skillBannerKicker.text = kicker;
+                _skillBannerKicker.text = kicker ?? string.Empty;
             }
 
-            if (_skillBannerName != null) _skillBannerName.text = title;
-            if (_skillBannerDetail != null) _skillBannerDetail.text = detail;
+            if (_skillBannerName != null) _skillBannerName.text = title ?? string.Empty;
+            if (_skillBannerDetail != null) _skillBannerDetail.text = detail ?? string.Empty;
 
-            _bannerTimer = duration;
+            _bannerTimer = Mathf.Max(0.1f, duration);
         }
 
         public void ShowSkillActivated(CustomSkillData skill)
@@ -183,13 +204,14 @@ namespace GameProject.UI
 
             ShowCustomBanner(
                 "KÍCH HOẠT CHIÊU THỨC",
-                skill.skillName.ToUpperInvariant(),
+                (skill.skillName ?? string.Empty).ToUpperInvariant(),
                 $"{skill.FormatComboString()}  |  {skill.FormatEffectsString()}",
                 bannerDisplayDuration);
         }
 
         public void ShowSkillFailed(CustomSkillData skill, string reason)
         {
+            EnsureUiCached();
             if (skill == null || _skillBanner == null)
             {
                 return;
@@ -204,20 +226,22 @@ namespace GameProject.UI
                 _skillBannerKicker.text = "KHÔNG THỂ KÍCH HOẠT";
             }
 
-            if (_skillBannerName != null) _skillBannerName.text = skill.skillName.ToUpperInvariant();
-            if (_skillBannerDetail != null) _skillBannerDetail.text = reason;
+            if (_skillBannerName != null) _skillBannerName.text = (skill.skillName ?? string.Empty).ToUpperInvariant();
+            if (_skillBannerDetail != null) _skillBannerDetail.text = reason ?? string.Empty;
 
             _bannerTimer = 1.6f;
         }
 
         public void UpdateInteractPrompt(IInteractable target)
         {
+            EnsureUiCached();
             if (_interactPrompt == null || _interactPromptText == null)
             {
                 return;
             }
 
-            if (target == null || !target.CanInteract)
+            bool targetDestroyed = target is UnityEngine.Object unityObj && unityObj == null;
+            if (target == null || targetDestroyed || !target.CanInteract)
             {
                 _interactPrompt.AddToClassList(PromptHiddenClass);
                 return;
@@ -229,9 +253,17 @@ namespace GameProject.UI
 
         public void UpdateQuestDisplay(QuestDisplayState quest)
         {
+            EnsureUiCached();
+            if (string.IsNullOrEmpty(quest.CategoryLabel) &&
+                string.IsNullOrEmpty(quest.Title) &&
+                string.IsNullOrEmpty(quest.Description))
+            {
+                return;
+            }
+
             if (_questCategory != null)
             {
-                _questCategory.text = quest.CategoryLabel;
+                _questCategory.text = quest.CategoryLabel ?? string.Empty;
                 _questCategory.EnableInClassList("quest-category--secret", quest.Tone == QuestTone.Secret);
                 _questCategory.EnableInClassList("quest-category--danger", quest.Tone == QuestTone.Danger);
                 _questCategory.EnableInClassList("quest-category--completed", quest.Tone == QuestTone.Completed);
@@ -244,12 +276,13 @@ namespace GameProject.UI
                 _questPanel.EnableInClassList("quest-panel--completed", quest.Tone == QuestTone.Completed);
             }
 
-            if (_questTitle != null) _questTitle.text = quest.Title;
-            if (_questDesc != null) _questDesc.text = quest.Description;
+            if (_questTitle != null) _questTitle.text = quest.Title ?? string.Empty;
+            if (_questDesc != null) _questDesc.text = quest.Description ?? string.Empty;
         }
 
         public void UpdateComboBufferDisplay(IReadOnlyList<MoveStep> steps)
         {
+            EnsureUiCached();
             if (_comboBufferBar == null || _comboBufferText == null)
             {
                 return;
@@ -277,6 +310,7 @@ namespace GameProject.UI
 
         public void RefreshSkillsLegend(IReadOnlyList<CustomSkillData> skills)
         {
+            EnsureUiCached();
             if (_skillsLegendList == null)
             {
                 return;
@@ -298,7 +332,7 @@ namespace GameProject.UI
                 row.AddToClassList("legend-item");
                 row.pickingMode = PickingMode.Ignore;
 
-                Label nameLabel = new Label(skill.skillName);
+                Label nameLabel = new Label(skill.skillName ?? string.Empty);
                 nameLabel.AddToClassList("legend-item-name");
                 nameLabel.pickingMode = PickingMode.Ignore;
 
@@ -309,6 +343,15 @@ namespace GameProject.UI
                 row.Add(nameLabel);
                 row.Add(comboLabel);
                 _skillsLegendList.Add(row);
+            }
+        }
+
+        private void EnsureUiCached()
+        {
+            VisualElement root = Root;
+            if (root != null && (_boundRoot != root || _hpFill == null || _skillBanner == null))
+            {
+                CacheUiElements();
             }
         }
 
@@ -325,8 +368,7 @@ namespace GameProject.UI
                 return;
             }
 
-            root.pickingMode = PickingMode.Ignore;
-
+            _boundRoot = root;
             root.pickingMode = PickingMode.Ignore;
 
             _hpFill = root.Q<VisualElement>("hp-fill");
@@ -351,17 +393,24 @@ namespace GameProject.UI
             _comboBufferText = root.Q<Label>("combo-buffer-text");
         }
 
-        private void BindPlayerStats()
+        private void BindPlayerStats(bool syncValues = true)
         {
-            if (playerStats == null) playerStats = FindAnyObjectByType<PlayerStats>();
+            if (playerStats == null)
+            {
+                _isStatsSubscribed = false;
+                playerStats = FindAnyObjectByType<PlayerStats>();
+            }
             if (playerStats == null || _isStatsSubscribed) return;
 
             playerStats.OnHealthChanged += SetHealth;
             playerStats.OnStaminaChanged += SetStamina;
             _isStatsSubscribed = true;
 
-            SetHealth(playerStats.CurrentHealth, playerStats.MaxHealth);
-            SetStamina(playerStats.CurrentStamina, playerStats.MaxStamina);
+            if (syncValues)
+            {
+                SetHealth(playerStats.CurrentHealth, playerStats.MaxHealth);
+                SetStamina(playerStats.CurrentStamina, playerStats.MaxStamina);
+            }
         }
 
         private void UnbindPlayerStats()
@@ -374,9 +423,13 @@ namespace GameProject.UI
             _isStatsSubscribed = false;
         }
 
-        private void BindComboDetector()
+        private void BindComboDetector(bool syncValues = true)
         {
-            if (comboDetector == null) comboDetector = FindAnyObjectByType<MovementComboDetector>();
+            if (comboDetector == null)
+            {
+                _isSkillsSubscribed = false;
+                comboDetector = FindAnyObjectByType<MovementComboDetector>();
+            }
             if (comboDetector == null || _isSkillsSubscribed) return;
 
             comboDetector.OnSkillActivated += ShowSkillActivated;
@@ -385,8 +438,11 @@ namespace GameProject.UI
             comboDetector.OnSkillsListChanged += RefreshSkillsLegend;
             _isSkillsSubscribed = true;
 
-            RefreshSkillsLegend(comboDetector.EquippedSkills);
-            UpdateComboBufferDisplay(comboDetector.CurrentBuffer);
+            if (syncValues)
+            {
+                RefreshSkillsLegend(comboDetector.EquippedSkills);
+                UpdateComboBufferDisplay(comboDetector.CurrentBuffer);
+            }
         }
 
         private void UnbindComboDetector()
@@ -401,14 +457,22 @@ namespace GameProject.UI
             _isSkillsSubscribed = false;
         }
 
-        private void BindInteractor()
+        private void BindInteractor(bool syncValues = true)
         {
-            if (playerInteractor == null) playerInteractor = FindAnyObjectByType<PlayerInteractor>();
+            if (playerInteractor == null)
+            {
+                _isInteractorSubscribed = false;
+                playerInteractor = FindAnyObjectByType<PlayerInteractor>();
+            }
             if (playerInteractor == null || _isInteractorSubscribed) return;
 
             playerInteractor.OnFocusTargetChanged += UpdateInteractPrompt;
             _isInteractorSubscribed = true;
-            UpdateInteractPrompt(playerInteractor.CurrentTarget);
+
+            if (syncValues)
+            {
+                UpdateInteractPrompt(playerInteractor.CurrentTarget);
+            }
         }
 
         private void UnbindInteractor()
@@ -420,14 +484,22 @@ namespace GameProject.UI
             _isInteractorSubscribed = false;
         }
 
-        private void BindQuestTracker()
+        private void BindQuestTracker(bool syncValues = true)
         {
-            if (questTracker == null) questTracker = FindAnyObjectByType<QuestTrackerManager>();
+            if (questTracker == null)
+            {
+                _isQuestSubscribed = false;
+                questTracker = FindAnyObjectByType<QuestTrackerManager>();
+            }
             if (questTracker == null || _isQuestSubscribed) return;
 
             questTracker.OnQuestUpdated += UpdateQuestDisplay;
             _isQuestSubscribed = true;
-            UpdateQuestDisplay(questTracker.CurrentQuest);
+
+            if (syncValues)
+            {
+                UpdateQuestDisplay(questTracker.CurrentQuest);
+            }
         }
 
         private void UnbindQuestTracker()

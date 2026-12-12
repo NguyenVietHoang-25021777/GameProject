@@ -42,11 +42,35 @@ namespace GameProject.Player
         private float _coyoteTimer;
         private float _jumpBufferTimer;
         private Vector3 _externalHorizontalVelocity;
+        private Vector3 _lastMoveDirection = Vector3.forward;
+        private bool _inputLocked;
 
-        public bool InputLocked { get; set; }
+        public bool InputLocked
+        {
+            get => _inputLocked;
+            set
+            {
+                if (_inputLocked == value)
+                {
+                    return;
+                }
+
+                _inputLocked = value;
+                if (_inputLocked)
+                {
+                    _jumpBufferTimer = 0f;
+                    _currentSpeed = 0f;
+                    IsSprinting = false;
+                    HorizontalVelocity = Vector3.zero;
+                    playerStats?.SetSprinting(false);
+                }
+            }
+        }
+
         public bool IsGrounded => _controller != null && _controller.isGrounded;
         public bool IsSprinting { get; private set; }
         public float CurrentHorizontalSpeed => _currentSpeed;
+        public float VerticalVelocity => _verticalVelocity;
         public Vector3 HorizontalVelocity { get; private set; }
 
         /// <summary>
@@ -83,6 +107,7 @@ namespace GameProject.Player
         {
             if (_input != null)
             {
+                _input.JumpPressed -= HandleJumpPressed;
                 _input.JumpPressed += HandleJumpPressed;
             }
         }
@@ -93,10 +118,28 @@ namespace GameProject.Player
             {
                 _input.JumpPressed -= HandleJumpPressed;
             }
+
+            IsSprinting = false;
+            _currentSpeed = 0f;
+            _jumpBufferTimer = 0f;
+            _externalHorizontalVelocity = Vector3.zero;
+            HorizontalVelocity = Vector3.zero;
+            playerStats?.SetSprinting(false);
         }
 
         private void Update()
         {
+            if (Time.deltaTime <= 0f)
+            {
+                if (_inputLocked || (playerStats != null && !playerStats.IsAlive))
+                {
+                    IsSprinting = false;
+                    playerStats?.SetSprinting(false);
+                }
+
+                return;
+            }
+
             if (cameraTransform == null && UnityEngine.Camera.main != null)
             {
                 cameraTransform = UnityEngine.Camera.main.transform;
@@ -108,7 +151,7 @@ namespace GameProject.Player
 
         private void HandleJumpPressed()
         {
-            if (InputLocked)
+            if (_inputLocked || Time.timeScale <= 0f || (playerStats != null && !playerStats.IsAlive))
             {
                 return;
             }
@@ -135,10 +178,13 @@ namespace GameProject.Player
 
         private void HandleMovementAndGravity()
         {
-            Vector2 moveInput = InputLocked ? Vector2.zero : _input.MoveInput;
+            bool isDead = playerStats != null && !playerStats.IsAlive;
+            bool controlsBlocked = _inputLocked || isDead;
+
+            Vector2 moveInput = controlsBlocked ? Vector2.zero : _input.MoveInput;
             bool hasInput = moveInput.sqrMagnitude > 0.001f;
 
-            bool wantsSprint = !InputLocked && hasInput && _input.IsSprinting;
+            bool wantsSprint = !controlsBlocked && hasInput && _input.IsSprinting;
             bool canSprint = playerStats == null || playerStats.CanSprint;
             IsSprinting = wantsSprint && canSprint;
 
@@ -153,10 +199,17 @@ namespace GameProject.Player
                 targetSpeed = IsSprinting ? sprintSpeed : walkSpeed;
             }
 
-            _currentSpeed = Mathf.Lerp(_currentSpeed, targetSpeed, 1f - Mathf.Exp(-speedChangeRate * Time.deltaTime));
-            if (!hasInput && _currentSpeed < 0.05f)
+            if (controlsBlocked)
             {
                 _currentSpeed = 0f;
+            }
+            else
+            {
+                _currentSpeed = Mathf.Lerp(_currentSpeed, targetSpeed, 1f - Mathf.Exp(-speedChangeRate * Time.deltaTime));
+                if (!hasInput && _currentSpeed < 0.05f)
+                {
+                    _currentSpeed = 0f;
+                }
             }
 
             Vector3 moveDirection = Vector3.zero;
@@ -174,6 +227,11 @@ namespace GameProject.Player
 
                 transform.rotation = Quaternion.Euler(0f, smoothedAngle, 0f);
                 moveDirection = Quaternion.Euler(0f, targetAngle, 0f) * Vector3.forward;
+                _lastMoveDirection = moveDirection;
+            }
+            else if (!controlsBlocked && _currentSpeed > 0.01f)
+            {
+                moveDirection = _lastMoveDirection;
             }
 
             // Grounded stick & jump execution (with coyote time + jump buffer)
@@ -182,7 +240,7 @@ namespace GameProject.Player
                 _verticalVelocity = groundedStickVelocity;
             }
 
-            if (!InputLocked && _jumpBufferTimer > 0f && _coyoteTimer > 0f)
+            if (!controlsBlocked && _jumpBufferTimer > 0f && _coyoteTimer > 0f)
             {
                 _verticalVelocity = Mathf.Sqrt(jumpHeight * -2f * gravity);
                 _jumpBufferTimer = 0f;

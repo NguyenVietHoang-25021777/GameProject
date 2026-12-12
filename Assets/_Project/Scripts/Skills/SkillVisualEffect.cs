@@ -38,6 +38,11 @@ namespace GameProject.Skills
 
         public static void SpawnLungeBurst(Transform playerTransform)
         {
+            if (playerTransform == null)
+            {
+                return;
+            }
+
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             go.name = "VFX_ForwardLunge";
             RemoveColliders(go);
@@ -75,6 +80,11 @@ namespace GameProject.Skills
 
         public static void SpawnHealBurst(Transform playerTransform)
         {
+            if (playerTransform == null)
+            {
+                return;
+            }
+
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             go.name = "VFX_HealBurst";
             RemoveColliders(go);
@@ -93,6 +103,11 @@ namespace GameProject.Skills
 
         public static void SpawnMeleeSlash(Transform playerTransform)
         {
+            if (playerTransform == null)
+            {
+                return;
+            }
+
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = "VFX_MeleeSlash";
             RemoveColliders(go);
@@ -130,6 +145,11 @@ namespace GameProject.Skills
 
         public static void SpawnEnemyAttackFlash(Transform enemyTransform)
         {
+            if (enemyTransform == null)
+            {
+                return;
+            }
+
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = "VFX_EnemyAttack";
             RemoveColliders(go);
@@ -243,6 +263,11 @@ namespace GameProject.Skills
 
         private void Update()
         {
+            if (Time.deltaTime <= 0f)
+            {
+                return;
+            }
+
             _elapsed += Time.deltaTime;
             float t = Mathf.Clamp01(_elapsed / _duration);
             float eased = 1f - (1f - t) * (1f - t);
@@ -292,6 +317,9 @@ namespace GameProject.Skills
             Collider[] colliders = go.GetComponents<Collider>();
             for (int i = 0; i < colliders.Length; i++)
             {
+                // Disable immediately so same-frame OverlapSphere / SphereCastAll / CharacterController
+                // queries cannot collide with the primitive before Destroy() runs at end of frame.
+                colliders[i].enabled = false;
                 Destroy(colliders[i]);
             }
         }

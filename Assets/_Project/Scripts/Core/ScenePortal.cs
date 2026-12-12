@@ -1,6 +1,8 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using GameProject.Interaction;
 using GameProject.Player;
+using GameProject.Stats;
 
 namespace GameProject.Core
 {
@@ -43,9 +45,15 @@ namespace GameProject.Core
             }
         }
 
+        private void OnEnable()
+        {
+            _isTransitioning = false;
+            _readyTime = Time.time + Mathf.Max(0f, entryGraceSeconds);
+        }
+
         private void Start()
         {
-            _readyTime = Time.time + entryGraceSeconds;
+            _readyTime = Mathf.Max(_readyTime, Time.time + Mathf.Max(0f, entryGraceSeconds));
         }
 
         private void Update()
@@ -59,17 +67,37 @@ namespace GameProject.Core
 
         public void Interact(PlayerInteractor interactor)
         {
+            if (!CanInteract || Time.timeScale <= 0f)
+            {
+                return;
+            }
+
+            PlayerStats stats = interactor != null
+                ? interactor.GetComponent<PlayerStats>()
+                : FindAnyObjectByType<PlayerStats>();
+            if (stats != null && !stats.IsAlive)
+            {
+                return;
+            }
+
             ActivatePortal();
         }
 
         private void OnTriggerEnter(Collider other)
         {
-            if (!allowWalkInTrigger || _isTransitioning || Time.time < _readyTime)
+            if (!allowWalkInTrigger || _isTransitioning || Time.time < _readyTime || Time.timeScale <= 0f)
             {
                 return;
             }
 
-            if (other.GetComponentInParent<ThirdPersonPlayerController>() == null)
+            ThirdPersonPlayerController player = other.GetComponentInParent<ThirdPersonPlayerController>();
+            if (player == null || player.InputLocked)
+            {
+                return;
+            }
+
+            PlayerStats stats = player.GetComponent<PlayerStats>();
+            if (stats != null && !stats.IsAlive)
             {
                 return;
             }
@@ -79,21 +107,28 @@ namespace GameProject.Core
 
         public void ActivatePortal()
         {
-            if (_isTransitioning || string.IsNullOrWhiteSpace(targetSceneName))
+            if (_isTransitioning || Time.timeScale <= 0f || string.IsNullOrWhiteSpace(targetSceneName))
             {
                 return;
             }
 
-            _isTransitioning = true;
+            if (!Application.CanStreamedLevelBeLoaded(targetSceneName))
+            {
+                Debug.LogError($"[ScenePortal] Target scene '{targetSceneName}' is not in Build Settings.");
+                return;
+            }
 
-            SaveSystem saveSystem = FindAnyObjectByType<SaveSystem>();
+            _isTransitioning = true;
+            Time.timeScale = 1f;
+
+            SaveSystem saveSystem = SaveSystem.Resolve();
             if (saveSystem != null)
             {
                 saveSystem.TransitionToScene(targetSceneName, destinationDisplayName);
             }
             else
             {
-                UnityEngine.SceneManagement.SceneManager.LoadScene(targetSceneName);
+                SceneManager.LoadScene(targetSceneName);
             }
         }
     }
