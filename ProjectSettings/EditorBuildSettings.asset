@@ -23,6 +23,9 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/_Project/Scenes/DarkForest_Test.unity
     guid: a99fa5068b1b371448651cfc0652966a
+  - enabled: 1
+    path: Assets/_Project/Scenes/World_Edoran.unity
+    guid: 19107531f667ab74bbf571d34cfe2c8f
   m_configObjects:
     com.unity.dt.app-ui: {fileID: 11400000, guid: 1b1c20d82303e4b5781c3ef50ac1449f, type: 2}
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}

@@ -1,0 +1,27 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" editor-extension-mode="False">
+    <ui:Style src="Minimap.uss" />
+    <ui:VisualElement name="minimap-root" class="minimap-root" picking-mode="Ignore">
+        <ui:VisualElement name="minimap-container" class="minimap-container" picking-mode="Position">
+            <ui:VisualElement name="minimap-ring-outer" class="minimap-ring-outer" picking-mode="Ignore">
+                <ui:VisualElement name="minimap-viewport" class="minimap-viewport" picking-mode="Ignore">
+                    <ui:VisualElement name="minimap-feed" class="minimap-feed" picking-mode="Ignore" />
+                    <ui:VisualElement name="minimap-waypoint" class="minimap-waypoint minimap-waypoint--hidden" picking-mode="Ignore" />
+                    <ui:VisualElement name="minimap-player-arrow" class="minimap-player-arrow" picking-mode="Ignore" />
+                </ui:VisualElement>
+
+                <ui:Label name="compass-n" text="N" class="compass-badge" picking-mode="Ignore" />
+
+                <ui:VisualElement name="minimap-controls" class="minimap-controls" picking-mode="Ignore">
+                    <ui:Button name="btn-zoom-in" text="+" class="minimap-btn" tooltip="Phóng to Minimap" />
+                    <ui:Button name="btn-zoom-out" text="−" class="minimap-btn" tooltip="Thu nhỏ Minimap" />
+                    <ui:Button name="btn-open-worldmap" text="M" class="minimap-btn minimap-btn--map" tooltip="Mở Bản Đồ Thế Giới [M]" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+
+            <ui:VisualElement name="minimap-region-bar" class="minimap-region-bar" picking-mode="Ignore">
+                <ui:Label name="minimap-region-name" text="Xhalleah" class="minimap-region-name" picking-mode="Ignore" />
+                <ui:Label name="minimap-coords" text="250, 750  •  [M] Bản đồ" class="minimap-coords" picking-mode="Ignore" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

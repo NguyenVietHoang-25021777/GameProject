@@ -32,6 +32,7 @@ namespace GameProject.UI
         [SerializeField] private PlayerStats playerStats;
         [SerializeField] private SkillCreatorController skillCreator;
         [SerializeField] private DialogueUiController dialogueUi;
+        [SerializeField] private WorldMapController worldMap;
         [SerializeField] private GameOverController gameOver;
 
         private const string HiddenOverlayClass = "pause-overlay--hidden";
@@ -125,6 +126,11 @@ namespace GameProject.UI
             }
 
             if (dialogueUi != null && (dialogueUi.IsOpen || dialogueUi.LastClosedFrame == Time.frameCount))
+            {
+                return false;
+            }
+
+            if (worldMap != null && (worldMap.IsOpen || worldMap.LastClosedFrame == Time.frameCount))
             {
                 return false;
             }
@@ -322,6 +328,7 @@ namespace GameProject.UI
             if (IsGameOverActive()) return true;
             if (dialogueUi != null && dialogueUi.IsOpen) return true;
             if (skillCreator != null && skillCreator.IsOpen) return true;
+            if (worldMap != null && worldMap.IsOpen) return true;
             return false;
         }
 
@@ -377,6 +384,7 @@ namespace GameProject.UI
             if (playerStats == null) playerStats = FindAnyObjectByType<PlayerStats>();
             if (skillCreator == null) skillCreator = FindAnyObjectByType<SkillCreatorController>();
             if (dialogueUi == null) dialogueUi = FindAnyObjectByType<DialogueUiController>();
+            if (worldMap == null) worldMap = FindAnyObjectByType<WorldMapController>();
             if (gameOver == null) gameOver = FindAnyObjectByType<GameOverController>();
         }
     }

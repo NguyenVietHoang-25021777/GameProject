@@ -1,0 +1,183 @@
+:root {
+    --mm-gold: #D9B36C;
+    --mm-gold-bright: #F6D88C;
+    --mm-bg: rgba(13, 18, 26, 0.88);
+    --mm-bg-deep: rgba(9, 13, 20, 0.94);
+    --mm-border: rgba(217, 179, 108, 0.72);
+    --mm-cyan: #5CE1FF;
+    --mm-text: #F6F2E8;
+    --mm-muted: #B9C0CC;
+}
+
+.minimap-root {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    align-items: flex-end;
+    justify-content: flex-start;
+    padding-top: 24px;
+    padding-right: 28px;
+}
+
+.minimap-container {
+    width: 224px;
+    flex-direction: column;
+    align-items: center;
+}
+
+.minimap-ring-outer {
+    width: 196px;
+    height: 196px;
+    border-radius: 98px;
+    background-color: var(--mm-bg-deep);
+    border-width: 3px;
+    border-color: var(--mm-gold);
+    align-items: center;
+    justify-content: center;
+    position: relative;
+}
+
+.minimap-viewport {
+    width: 184px;
+    height: 184px;
+    border-radius: 92px;
+    overflow: hidden;
+    background-color: #132536;
+    border-width: 1px;
+    border-color: rgba(246, 216, 140, 0.35);
+    position: relative;
+}
+
+.minimap-feed {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    -unity-background-scale-mode: scale-and-crop;
+}
+
+.minimap-player-arrow {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 22px;
+    height: 22px;
+    margin-left: -11px;
+    margin-top: -11px;
+    -unity-background-scale-mode: scale-to-fit;
+}
+
+.minimap-waypoint {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    margin-left: -6px;
+    margin-top: -6px;
+    border-radius: 6px;
+    background-color: var(--mm-cyan);
+    border-width: 2px;
+    border-color: #0B1926;
+}
+
+.minimap-waypoint--hidden {
+    display: none;
+}
+
+.compass-badge {
+    position: absolute;
+    top: -10px;
+    left: 50%;
+    width: 24px;
+    height: 20px;
+    margin-left: -12px;
+    background-color: #1A1F2A;
+    border-width: 1px;
+    border-color: var(--mm-gold);
+    border-radius: 10px;
+    color: var(--mm-gold-bright);
+    font-size: 11px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    padding: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+.minimap-controls {
+    position: absolute;
+    right: -14px;
+    top: 44px;
+    flex-direction: column;
+    align-items: center;
+}
+
+.minimap-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 13px;
+    background-color: rgba(16, 22, 32, 0.92);
+    border-width: 1px;
+    border-color: var(--mm-border);
+    color: var(--mm-gold-bright);
+    font-size: 15px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    padding: 0;
+    margin: 0;
+    margin-bottom: 6px;
+}
+
+.minimap-btn:hover {
+    background-color: rgba(45, 56, 74, 0.96);
+    border-color: var(--mm-gold-bright);
+    color: #FFFFFF;
+}
+
+.minimap-btn:active {
+    background-color: var(--mm-gold);
+    color: #10151F;
+}
+
+.minimap-btn--map {
+    font-size: 11px;
+    margin-bottom: 0;
+    border-color: rgba(92, 225, 255, 0.7);
+    color: var(--mm-cyan);
+}
+
+.minimap-region-bar {
+    width: 212px;
+    margin-top: 8px;
+    background-color: var(--mm-bg);
+    border-width: 1px;
+    border-color: var(--mm-border);
+    border-radius: 8px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+    padding-left: 10px;
+    padding-right: 10px;
+    align-items: center;
+}
+
+.minimap-region-name {
+    font-size: 14px;
+    -unity-font-style: bold;
+    color: var(--mm-gold-bright);
+    -unity-text-align: middle-center;
+    margin: 0;
+    padding: 0;
+}
+
+.minimap-coords {
+    font-size: 11px;
+    color: var(--mm-muted);
+    -unity-text-align: middle-center;
+    margin: 0;
+    margin-top: 2px;
+    padding: 0;
+}

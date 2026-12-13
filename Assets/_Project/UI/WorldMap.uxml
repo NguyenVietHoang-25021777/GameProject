@@ -1,0 +1,53 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" editor-extension-mode="False">
+    <ui:Style src="WorldMap.uss" />
+    <ui:VisualElement name="worldmap-overlay" class="worldmap-overlay worldmap-overlay--hidden" picking-mode="Position">
+        <ui:VisualElement name="worldmap-window" class="worldmap-window">
+            <ui:VisualElement class="worldmap-header">
+                <ui:VisualElement class="worldmap-title-group">
+                    <ui:Label text="BẢN ĐỒ THẾ GIỚI EDORAN" class="worldmap-title" />
+                    <ui:Label name="worldmap-player-status" text="Vị trí hiện tại: Xhalleah (250, 750)" class="worldmap-subtitle" />
+                </ui:VisualElement>
+                <ui:Button name="btn-close-map" text="Đóng [M / Esc]" class="wm-close-btn" />
+            </ui:VisualElement>
+
+            <ui:VisualElement class="worldmap-body">
+                <ui:VisualElement name="map-stage" class="map-stage">
+                    <ui:VisualElement name="map-canvas" class="map-canvas">
+                        <ui:VisualElement name="map-image" class="map-image" />
+                        <ui:VisualElement name="map-markers-layer" class="map-markers-layer" picking-mode="Ignore" />
+                        <ui:VisualElement name="map-waypoint-pin" class="map-waypoint-pin map-waypoint-pin--hidden" picking-mode="Ignore">
+                            <ui:Label name="map-waypoint-label" text="Waypoint" class="map-waypoint-label" picking-mode="Ignore" />
+                        </ui:VisualElement>
+                        <ui:VisualElement name="map-player-dot" class="map-player-dot" picking-mode="Ignore" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+
+                <ui:VisualElement class="worldmap-sidebar">
+                    <ui:VisualElement class="sidebar-card">
+                        <ui:Label text="ĐỊA DANH ĐÃ CHỌN" class="sidebar-kicker" />
+                        <ui:Label name="selected-name" text="Xhalleah" class="selected-name" />
+                        <ui:Label name="selected-subtitle" text="Chọn một biểu tượng thành phố trên bản đồ để xem chi tiết, đặt Waypoint hoặc Dịch chuyển nhanh." class="selected-subtitle" />
+                        <ui:Label name="selected-state" text="Đã mở khóa Dịch chuyển nhanh" class="selected-state" />
+
+                        <ui:Button name="btn-fast-travel" text="Dịch chuyển nhanh" class="wm-action-btn wm-action-btn--primary" />
+                        <ui:Button name="btn-set-waypoint" text="Đặt điểm đánh dấu (Waypoint)" class="wm-action-btn" />
+                        <ui:Button name="btn-clear-waypoint" text="Xóa điểm đánh dấu" class="wm-action-btn wm-action-btn--subtle" />
+                    </ui:VisualElement>
+
+                    <ui:VisualElement class="sidebar-card sidebar-card--list">
+                        <ui:Label text="CÁC ĐỊA DANH CHÍNH" class="sidebar-kicker" />
+                        <ui:ScrollView name="location-list" class="location-list" />
+                    </ui:VisualElement>
+
+                    <ui:VisualElement class="legend-card">
+                        <ui:Label text="CHÚ THÍCH" class="sidebar-kicker" />
+                        <ui:Label text="• Mũi tên vàng: Vị trí hiện tại của bạn" class="legend-line" />
+                        <ui:Label text="• Chấm vàng sáng: Đã mở khóa Fast Travel" class="legend-line" />
+                        <ui:Label text="• Chấm xám: Chưa khám phá (tới gần để mở)" class="legend-line" />
+                        <ui:Label text="• Nhấp trực tiếp lên bản đồ để đặt Waypoint" class="legend-line" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>
