@@ -63,7 +63,20 @@ namespace GameProject.CameraSystem
         private bool _inputLocked;
         private int _lastUnlockFrame = -1;
         private CameraShake _cameraShake;
+        private Camera _camera;
         private bool _pivotInitialized;
+        private float _baseFov = 60f;
+        private float _flightDistanceBonus;
+        private float _targetFlightDistanceBonus;
+        private float _targetFov = 60f;
+
+        public float CurrentYaw => _currentYaw;
+
+        public void SetFlightCameraState(bool flying, bool boosting)
+        {
+            _targetFlightDistanceBonus = flying ? (boosting ? 7.0f : 5.2f) : 0f;
+            _targetFov = !flying ? _baseFov : (boosting ? _baseFov + 19f : _baseFov + 6f);
+        }
 
         public bool InputLocked
         {
@@ -94,6 +107,13 @@ namespace GameProject.CameraSystem
         private void Awake()
         {
             _cameraShake = GetComponent<CameraShake>();
+            _camera = GetComponent<Camera>();
+            if (_camera != null)
+            {
+                _baseFov = _camera.fieldOfView;
+                _targetFov = _baseFov;
+            }
+
             _targetDistance = Mathf.Clamp(distance, minDistance, maxDistance);
             _currentDistance = _targetDistance;
         }
@@ -315,7 +335,14 @@ namespace GameProject.CameraSystem
             Quaternion orbitRotation = Quaternion.Euler(_currentPitch, _currentYaw, 0f);
             Vector3 orbitDirection = orbitRotation * Vector3.back;
 
-            float resolvedDistance = ResolveCameraCollision(_smoothedPivotPosition, orbitDirection, _targetDistance);
+            _flightDistanceBonus = Mathf.Lerp(_flightDistanceBonus, _targetFlightDistanceBonus, 1f - Mathf.Exp(-6f * Time.deltaTime));
+            if (_camera != null)
+            {
+                _camera.fieldOfView = Mathf.Lerp(_camera.fieldOfView, _targetFov, 1f - Mathf.Exp(-7f * Time.deltaTime));
+            }
+
+            float desiredWithFlight = _targetDistance + _flightDistanceBonus;
+            float resolvedDistance = ResolveCameraCollision(_smoothedPivotPosition, orbitDirection, desiredWithFlight);
             _currentDistance = Mathf.Lerp(_currentDistance, resolvedDistance, 1f - Mathf.Exp(-15f * Time.deltaTime));
 
             Vector3 shakeLocalOffset = _cameraShake != null ? _cameraShake.CurrentOffset : Vector3.zero;

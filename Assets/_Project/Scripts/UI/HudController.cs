@@ -33,6 +33,8 @@ namespace GameProject.UI
         private const string KickerWarningClass = "skill-banner-kicker--warning";
         private const string BufferHiddenClass = "combo-buffer-bar--hidden";
         private const string PromptHiddenClass = "interact-prompt--hidden";
+        private const string MountHintHiddenClass = "mount-flight-hint--hidden";
+        private const string MountHintBoostClass = "mount-flight-hint--boost";
 
         private UIDocument _uiDocument;
         private VisualElement _boundRoot;
@@ -55,6 +57,8 @@ namespace GameProject.UI
         private Label _interactPromptText;
         private VisualElement _comboBufferBar;
         private Label _comboBufferText;
+        private VisualElement _mountFlightHint;
+        private Label _mountFlightHintText;
 
         private bool _isStatsSubscribed;
         private bool _isSkillsSubscribed;
@@ -169,6 +173,24 @@ namespace GameProject.UI
             if (_staminaValueLabel != null)
             {
                 _staminaValueLabel.text = $"{Mathf.CeilToInt(clamped)} / {Mathf.CeilToInt(safeMax)}";
+            }
+        }
+
+        public void SetMountFlightHintVisible(bool visible, bool boosting = false)
+        {
+            EnsureUiCached();
+            if (_mountFlightHint == null)
+            {
+                return;
+            }
+
+            _mountFlightHint.EnableInClassList(MountHintHiddenClass, !visible);
+            _mountFlightHint.EnableInClassList(MountHintBoostClass, visible && boosting);
+            if (_mountFlightHintText != null)
+            {
+                _mountFlightHintText.text = boosting
+                    ? "[R] Xuống thú cưỡi  |  [Space/Ctrl] Lên/Xuống  |  [Shift] ĐANG TĂNG TỐC BAY ⚡"
+                    : "[R] Xuống thú cưỡi  |  [Space/Ctrl] Lên/Xuống  |  [Shift] Tăng tốc bay";
             }
         }
 
@@ -391,6 +413,8 @@ namespace GameProject.UI
             _interactPromptText = root.Q<Label>("interact-prompt-text");
             _comboBufferBar = root.Q<VisualElement>("combo-buffer-bar");
             _comboBufferText = root.Q<Label>("combo-buffer-text");
+            _mountFlightHint = root.Q<VisualElement>("mount-flight-hint");
+            _mountFlightHintText = root.Q<Label>("mount-flight-hint-text");
         }
 
         private void BindPlayerStats(bool syncValues = true)

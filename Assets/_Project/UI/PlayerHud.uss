@@ -383,3 +383,36 @@
     margin: 0;
     padding: 0;
 }
+
+.mount-flight-hint {
+    align-self: center;
+    margin-top: 8px;
+    background-color: rgba(11, 18, 28, 0.86);
+    border-width: 1px;
+    border-color: rgba(92, 225, 255, 0.62);
+    border-radius: 18px;
+    padding-top: 7px;
+    padding-bottom: 7px;
+    padding-left: 20px;
+    padding-right: 20px;
+    opacity: 1;
+    transition-property: opacity, border-color;
+    transition-duration: 0.16s;
+}
+
+.mount-flight-hint--boost {
+    border-color: var(--accent-gold);
+}
+
+.mount-flight-hint--hidden {
+    display: none;
+    opacity: 0;
+}
+
+.mount-flight-hint-text {
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #EAF7FF;
+    margin: 0;
+    padding: 0;
+}

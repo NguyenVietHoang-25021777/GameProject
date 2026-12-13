@@ -54,6 +54,10 @@
             <ui:VisualElement name="combo-buffer-bar" class="combo-buffer-bar combo-buffer-bar--hidden" picking-mode="Ignore">
                 <ui:Label name="combo-buffer-text" text="" class="combo-buffer-text" picking-mode="Ignore" />
             </ui:VisualElement>
+
+            <ui:VisualElement name="mount-flight-hint" class="mount-flight-hint mount-flight-hint--hidden" picking-mode="Ignore">
+                <ui:Label name="mount-flight-hint-text" text="[R] Xuống thú cưỡi  |  [Space/Ctrl] Lên/Xuống  |  [Shift] Tăng tốc bay" class="mount-flight-hint-text" picking-mode="Ignore" />
+            </ui:VisualElement>
         </ui:VisualElement>
     </ui:VisualElement>
 </ui:UXML>

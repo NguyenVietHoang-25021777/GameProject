@@ -6,6 +6,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UIElements;
 using GameProject.CameraSystem;
@@ -36,6 +37,8 @@ namespace GameProject.EditorTools
         private const string WorldMatDir = "Assets/_Project/Materials/World";
         private const string WorldPrefabDir = "Assets/_Project/Prefabs/World";
         private const string TexturesDir = "Assets/_Project/Textures";
+        private const string SettingsDir = "Assets/_Project/Settings";
+        private const string MountPrefabPath = "Assets/_Project/Prefabs/Mount_Flying.prefab";
 
         private const float WorldSize = 1000f;
         private const float MaxHeight = 150f;
@@ -86,6 +89,7 @@ namespace GameProject.EditorTools
         public static void GenerateWorldEdoran()
         {
             EnsureDirectories();
+            EnsureThirdPartyAssetsUseUrpLit();
             int minimapLayer = EnsureLayerExists(MinimapLayerName);
 
             Dictionary<string, Material> mats = CreateOrLoadWorldMaterials();
@@ -95,8 +99,8 @@ namespace GameProject.EditorTools
 
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // 1. Lighting & Atmosphere
-            ConfigureLightingAndSky();
+            // 1. Lighting, Fog & URP Post-Processing (Global Volume)
+            ConfigureLightingSkyAndPostProcessing();
 
             // 2. Terrain (1000x1000, max height 150) & Water (Y = 18)
             GameObject worldRoot = new GameObject("--- WORLD_EDORAN ---");
@@ -109,9 +113,9 @@ namespace GameProject.EditorTools
             registry.ConfigureBounds(Vector3.zero, new Vector3(WorldSize, MaxHeight, WorldSize), WaterLevel);
             registry.PopulateDefaultEdoranLocations(terrain);
 
-            // 4. Spawn Player & Main Camera at Xhalleah
+            // 4. Spawn Player (with FlyingMountController) & Main Camera at Xhalleah
             float spawnY = SampleTerrain(terrain, 250f, 740f);
-            GameObject player = SpawnPlayer(new Vector3(250f, spawnY + 0.1f, 740f));
+            GameObject player = SpawnPlayer(new Vector3(250f, spawnY + 0.1f, 740f), worldPrefabs["MountFlying"]);
             GameObject mainCamObj = CreateMainCamera(player, minimapLayer);
 
             // 5. Core Gameplay Systems (WorldState, Quest, Save, AudioFeedback)
@@ -172,7 +176,6 @@ namespace GameProject.EditorTools
             bool saved = EditorSceneManager.SaveScene(scene, ScenePath);
             AddSceneToBuildSettings(ScenePath);
             AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh();
 
             Debug.Log($"[EdoranWorldGenerator] World_Edoran generated and saved={saved} at '{ScenePath}'.");
         }
@@ -513,13 +516,13 @@ namespace GameProject.EditorTools
             mr.receiveShadows = true;
         }
 
-        private static void ConfigureLightingAndSky()
+        private static void ConfigureLightingSkyAndPostProcessing()
         {
             GameObject sunGo = new GameObject("Directional Light");
             Light sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.color = new Color(1.0f, 0.94f, 0.84f);
-            sun.intensity = 1.35f;
+            sun.color = new Color(1.0f, 0.94f, 0.85f);
+            sun.intensity = 1.45f;
             sun.shadows = LightShadows.Soft;
             sun.shadowStrength = 0.72f;
             sunGo.transform.rotation = Quaternion.Euler(42f, -35f, 0f);
@@ -530,10 +533,58 @@ namespace GameProject.EditorTools
             RenderSettings.ambientEquatorColor = new Color(0.55f, 0.58f, 0.54f);
             RenderSettings.ambientGroundColor = new Color(0.28f, 0.25f, 0.22f);
             RenderSettings.fog = true;
-            RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = new Color(0.66f, 0.77f, 0.88f);
-            RenderSettings.fogStartDistance = 160f;
-            RenderSettings.fogEndDistance = 780f;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = new Color(0.68f, 0.79f, 0.90f);
+            RenderSettings.fogDensity = 0.0020f;
+
+            string profilePath = $"{SettingsDir}/WorldEdoran_VolumeProfile.asset";
+            VolumeProfile profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(profilePath);
+            if (profile == null)
+            {
+                profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                AssetDatabase.CreateAsset(profile, profilePath);
+            }
+
+            if (!profile.TryGet(out Tonemapping tonemapping))
+            {
+                tonemapping = profile.Add<Tonemapping>(true);
+            }
+            tonemapping.active = true;
+            tonemapping.mode.overrideState = true;
+            tonemapping.mode.value = TonemappingMode.ACES;
+
+            if (!profile.TryGet(out Bloom bloom))
+            {
+                bloom = profile.Add<Bloom>(true);
+            }
+            bloom.active = true;
+            bloom.threshold.overrideState = true;
+            bloom.threshold.value = 1.05f;
+            bloom.intensity.overrideState = true;
+            bloom.intensity.value = 0.38f;
+            bloom.scatter.overrideState = true;
+            bloom.scatter.value = 0.65f;
+
+            if (!profile.TryGet(out ColorAdjustments colorAdj))
+            {
+                colorAdj = profile.Add<ColorAdjustments>(true);
+            }
+            colorAdj.active = true;
+            colorAdj.postExposure.overrideState = true;
+            colorAdj.postExposure.value = 0.12f;
+            colorAdj.contrast.overrideState = true;
+            colorAdj.contrast.value = 8f;
+            colorAdj.saturation.overrideState = true;
+            colorAdj.saturation.value = 12f;
+
+            EditorUtility.SetDirty(profile);
+
+            GameObject volGo = new GameObject("Global Volume");
+            volGo.layer = 0;
+            Volume vol = volGo.AddComponent<Volume>();
+            vol.isGlobal = true;
+            vol.priority = 1f;
+            vol.sharedProfile = profile;
         }
 
         // =====================================================================
@@ -549,12 +600,39 @@ namespace GameProject.EditorTools
             int minimapLayer,
             EdoranWorldMapRegistry registry)
         {
+            const string fmt = "Assets/FantasyMedievalTown_LITE/Prefabs";
+            const string palmov = "Assets/Palmov Island/Low Poly Atmospheric Locations Pack/Prefabs";
+
             GameObject pfBlacksmith = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Environment/Building_Blacksmith.prefab");
             GameObject pfMerchant = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Environment/Building_MerchantStall.prefab");
-            GameObject pfHouse = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Environment/Building_House.prefab");
-            GameObject pfWell = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Environment/Prop_VillageWell.prefab");
-            GameObject pfLamp = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Environment/Prop_StreetLamp.prefab");
-            GameObject pfSign = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Environment/Prop_Signpost.prefab");
+            GameObject pfHouseLite = AssetDatabase.LoadAssetAtPath<GameObject>($"{fmt}/House_01_LITE.prefab");
+            GameObject pfLanternLite = AssetDatabase.LoadAssetAtPath<GameObject>($"{fmt}/Lantern_01_LITE.prefab");
+            GameObject pfBarrelLite = AssetDatabase.LoadAssetAtPath<GameObject>($"{fmt}/Barrel_01_LITE.prefab");
+            GameObject pfWinterHouse1 = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Houses/Wooden winter houses/wooden winter house.prefab");
+            GameObject pfWinterHouse2 = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Houses/Wooden winter houses/wooden winter house 2.prefab");
+            GameObject pfWinterHouse3 = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Houses/Wooden winter houses/wooden winter house 3.prefab");
+            GameObject pfWinterWell = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/Winter environment/winter well.prefab");
+            GameObject pfWinterStones = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Stones/stones group winter.prefab");
+            GameObject pfFountain = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/fountain.prefab");
+            GameObject pfWoodenPier = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/wooden pier.prefab");
+            GameObject pfBoat = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Vehicles/boat.prefab");
+            GameObject pfCart = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Vehicles/cart.prefab");
+            GameObject pfHorse = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Animals/horse brown.prefab");
+            GameObject pfTentRed = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/Camping environment/camping tent red.prefab");
+            GameObject pfTentBlue = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/Camping environment/camping tent blue.prefab");
+            GameObject pfTentYellow = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/Camping environment/camping tent yellow.prefab");
+            GameObject pfBonfire = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/Camping environment/bonfire.prefab");
+            GameObject pfTemple = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Houses/japanes temple.prefab");
+            GameObject pfTorii = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/torii gate.prefab");
+            GameObject pfPyramid1 = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/Pyramids/pyramid.prefab");
+            GameObject pfPyramid2 = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/Pyramids/pyramid 2.prefab");
+            GameObject pfSphinx = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/sphinx.prefab");
+            GameObject pfSkullMountain = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Mountains/skull mountain.prefab");
+            GameObject pfFire = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/fire.prefab");
+            GameObject pfShipwreck = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Vehicles/destroyed ship.prefab");
+            GameObject pfPalmLarge = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Palm trees/palm tree large.prefab");
+            GameObject pfRockGrayLarge = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Stones/Stones large gray blue/stone large gray blue.prefab");
+
             GameObject pfEnemy = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Enemy_Dummy.prefab");
 
             DialogueData dlgBlacksmith = AssetDatabase.LoadAssetAtPath<DialogueData>("Assets/_Project/Data/Dialogue_Blacksmith.asset");
@@ -564,121 +642,156 @@ namespace GameProject.EditorTools
 
             // --- 1. XHALLEAH (Starting Town at 250, y, 750) ---
             Transform xhalleah = CreateGroup(parent, "City_Xhalleah");
-            PlaceStonePlaza(xhalleah, terrain, 250f, 750f, 18f, mats["StoneRoad"]);
-            PlacePrefabOnTerrain(pfWell, xhalleah, terrain, 250f, 750f, 0f);
-            PlacePrefabOnTerrain(pfBlacksmith, xhalleah, terrain, 234f, 752f, 90f);
-            PlacePrefabOnTerrain(pfMerchant, xhalleah, terrain, 266f, 752f, -90f);
-            PlacePrefabOnTerrain(pfHouse, xhalleah, terrain, 236f, 766f, 145f);
-            PlacePrefabOnTerrain(pfHouse, xhalleah, terrain, 264f, 766f, -145f);
-            PlacePrefabOnTerrain(pfHouse, xhalleah, terrain, 232f, 736f, 55f);
-            PlacePrefabOnTerrain(pfHouse, xhalleah, terrain, 268f, 736f, -55f);
-            PlacePrefabOnTerrain(pfLamp, xhalleah, terrain, 244f, 742f, 0f);
-            PlacePrefabOnTerrain(pfLamp, xhalleah, terrain, 256f, 742f, 0f);
-            PlacePrefabOnTerrain(pfLamp, xhalleah, terrain, 244f, 758f, 0f);
-            PlacePrefabOnTerrain(pfLamp, xhalleah, terrain, 256f, 758f, 0f);
-            PlacePrefabOnTerrain(pfSign, xhalleah, terrain, 254f, 736f, 15f);
+            PlaceStonePlaza(xhalleah, terrain, 250f, 750f, 19f, mats["StoneRoad"]);
+            PlaceRealAssetOnTerrain(pfFountain, xhalleah, terrain, 250f, 750f, 0f, 1.15f);
+            PlacePrefabOnTerrain(pfBlacksmith, xhalleah, terrain, 232.5f, 752f, 90f);
+            PlacePrefabOnTerrain(pfMerchant, xhalleah, terrain, 267.5f, 752f, -90f);
+            PlaceRealAssetOnTerrain(pfHouseLite, xhalleah, terrain, 235f, 767f, 145f, 1.35f);
+            PlaceRealAssetOnTerrain(pfHouseLite, xhalleah, terrain, 265f, 767f, -145f, 1.35f);
+            PlaceRealAssetOnTerrain(pfHouseLite, xhalleah, terrain, 231f, 735f, 55f, 1.25f);
+            PlaceRealAssetOnTerrain(pfHouseLite, xhalleah, terrain, 269f, 735f, -55f, 1.25f);
+            PlaceRealAssetOnTerrain(pfLanternLite, xhalleah, terrain, 243.5f, 742f, 45f, 1.2f);
+            PlaceRealAssetOnTerrain(pfLanternLite, xhalleah, terrain, 256.5f, 742f, -45f, 1.2f);
+            PlaceRealAssetOnTerrain(pfLanternLite, xhalleah, terrain, 243.5f, 758f, 135f, 1.2f);
+            PlaceRealAssetOnTerrain(pfLanternLite, xhalleah, terrain, 256.5f, 758f, -135f, 1.2f);
+            PlaceRealAssetOnTerrain(pfCart, xhalleah, terrain, 260f, 744f, 32f, 1.1f);
+            PlaceRealAssetOnTerrain(pfHorse, xhalleah, terrain, 262.5f, 742f, -120f, 1.15f);
+            PlaceRealAssetOnTerrain(pfBarrelLite, xhalleah, terrain, 240f, 748f, 0f, 1.2f);
+            PlaceRealAssetOnTerrain(pfBarrelLite, xhalleah, terrain, 241f, 749f, 25f, 1.2f);
+            PlaceRealAssetOnTerrain(pfTentBlue, xhalleah, terrain, 274f, 745f, -75f, 1.2f);
+            PlaceRealAssetOnTerrain(pfBonfire, xhalleah, terrain, 271f, 743f, 0f, 1.1f);
 
-            // Starting Town NPCs
-            CreateNpc(xhalleah, terrain, "Blacksmith_Xhalleah", "Thợ Rèn Xhalleah", 239f, 752f, 90f, new Color(0.22f, 0.45f, 0.85f), dlgBlacksmith, dialogueUi);
-            CreateNpc(xhalleah, terrain, "Merchant_Xhalleah", "Thương Nhân Xhalleah", 261f, 752f, -90f, new Color(0.92f, 0.74f, 0.22f), dlgMerchant, dialogueUi);
-            CreateNpc(xhalleah, terrain, "QuestGuide_Xhalleah", "Trưởng Làng Edoran", 250f, 757f, 180f, new Color(0.32f, 0.78f, 0.62f), dlgHermit, dialogueUi);
+            // Starting Town Animated 3D NPCs (RPG Tiny Hero Duo)
+            CreateNpc(xhalleah, terrain, "Blacksmith_Xhalleah", "Thợ Rèn Xhalleah", 238.5f, 752f, 90f, isFemale: false, dlgBlacksmith, dialogueUi);
+            CreateNpc(xhalleah, terrain, "Merchant_Xhalleah", "Thương Nhân Xhalleah", 261.5f, 752f, -90f, isFemale: true, dlgMerchant, dialogueUi);
+            CreateNpc(xhalleah, terrain, "QuestGuide_Xhalleah", "Trưởng Làng Edoran", 250f, 757f, 180f, isFemale: false, dlgHermit, dialogueUi);
             PlaceFastTravelWaystone(xhalleah, terrain, 245f, 738f, "xhalleah", "Đá Dịch Chuyển — Xhalleah", "", mats);
 
-            // --- 2. ELENDIR (Northern Snow Stone Citadel at 240, y, 945) ---
+            // --- 2. ELENDIR (Northern Snow Citadel at 240, y, 945) ---
             Transform elendir = CreateGroup(parent, "City_Elendir");
             PlacePrefabOnTerrain(worldPrefabs["SnowCitadel"], elendir, terrain, 240f, 945f, 180f);
+            PlaceRealAssetOnTerrain(pfWinterHouse1, elendir, terrain, 224f, 938f, 65f, 1.2f);
+            PlaceRealAssetOnTerrain(pfWinterHouse2, elendir, terrain, 256f, 938f, -65f, 1.2f);
+            PlaceRealAssetOnTerrain(pfWinterHouse3, elendir, terrain, 226f, 954f, 125f, 1.2f);
+            PlaceRealAssetOnTerrain(pfWinterWell, elendir, terrain, 240f, 926f, 0f, 1.3f);
+            PlaceRealAssetOnTerrain(pfWinterStones, elendir, terrain, 252f, 928f, 30f, 1.4f);
             PlaceFastTravelWaystone(elendir, terrain, 240f, 932f, "elendir", "Đá Dịch Chuyển — Elendir", "", mats);
 
             // --- 3. GORGOL (Northeast Port City at 810, y, 855) ---
             Transform gorgol = CreateGroup(parent, "City_Gorgol");
-            PlaceStonePlaza(gorgol, terrain, 810f, 855f, 13f, mats["StoneRoad"]);
-            PlacePrefabOnTerrain(pfHouse, gorgol, terrain, 800f, 862f, 140f);
-            PlacePrefabOnTerrain(pfHouse, gorgol, terrain, 820f, 862f, -140f);
-            PlacePrefabOnTerrain(pfMerchant, gorgol, terrain, 810f, 864f, 180f);
-            PlacePrefabOnTerrain(worldPrefabs["PortPier"], gorgol, terrain, 804f, 840f, 200f);
+            PlaceStonePlaza(gorgol, terrain, 810f, 855f, 14f, mats["StoneRoad"]);
+            PlaceRealAssetOnTerrain(pfHouseLite, gorgol, terrain, 800f, 864f, 140f, 1.3f);
+            PlaceRealAssetOnTerrain(pfHouseLite, gorgol, terrain, 821f, 863f, -140f, 1.3f);
+            PlaceRealAssetOnTerrain(pfWinterHouse1, gorgol, terrain, 811f, 868f, 180f, 1.15f);
+            PlaceRealAssetOnTerrain(pfBarrelLite, gorgol, terrain, 805f, 852f, 10f, 1.2f);
+            PlaceRealAssetOnTerrain(pfWoodenPier, gorgol, terrain, 802f, 838f, 200f, 1.6f);
+            PlaceBoatInWater(pfBoat, gorgol, 796f, 829f, 115f, 1.4f);
             PlaceFastTravelWaystone(gorgol, terrain, 810f, 847f, "gorgol", "Cảng Gorgol (Dịch chuyển nhanh)", "", mats);
 
             // --- 4. SEAT OF AGHOL (NE Pine Stronghold at 800, y, 710) ---
             Transform aghol = CreateGroup(parent, "Fort_SeatOfAghol");
             PlacePrefabOnTerrain(worldPrefabs["IslandFortress"], aghol, terrain, 800f, 710f, -90f, 0.85f);
+            PlaceRealAssetOnTerrain(pfTentRed, aghol, terrain, 785f, 703f, 45f, 1.25f);
+            PlaceRealAssetOnTerrain(pfBonfire, aghol, terrain, 788f, 706f, 0f, 1.2f);
             PlaceFastTravelWaystone(aghol, terrain, 790f, 710f, "seat_of_aghol", "Đá Dịch Chuyển — Seat of Aghol", "", mats);
 
             // --- 5. XYLIDUR (Western Port at 85, y, 650) ---
             Transform xylidur = CreateGroup(parent, "City_Xylidur");
-            PlaceStonePlaza(xylidur, terrain, 85f, 650f, 13f, mats["StoneRoad"]);
-            PlacePrefabOnTerrain(pfHouse, xylidur, terrain, 92f, 658f, -120f);
-            PlacePrefabOnTerrain(pfHouse, xylidur, terrain, 94f, 642f, -60f);
-            PlacePrefabOnTerrain(pfMerchant, xylidur, terrain, 88f, 650f, -90f);
-            PlacePrefabOnTerrain(worldPrefabs["PortPier"], xylidur, terrain, 72f, 650f, -90f);
+            PlaceStonePlaza(xylidur, terrain, 85f, 650f, 14f, mats["StoneRoad"]);
+            PlaceRealAssetOnTerrain(pfHouseLite, xylidur, terrain, 93f, 659f, -120f, 1.3f);
+            PlaceRealAssetOnTerrain(pfHouseLite, xylidur, terrain, 94f, 641f, -60f, 1.3f);
+            PlacePrefabOnTerrain(pfMerchant, xylidur, terrain, 91f, 650f, -90f);
+            PlaceRealAssetOnTerrain(pfWoodenPier, xylidur, terrain, 68f, 650f, -90f, 1.7f);
+            PlaceBoatInWater(pfBoat, xylidur, 58f, 648f, 15f, 1.5f);
             PlaceFastTravelWaystone(xylidur, terrain, 82f, 650f, "xylidur", "Cảng Xylidur (Dịch chuyển nhanh)", "", mats);
 
             // --- 6. FORT THANA (Central-West Fort at 240, y, 580) ---
             Transform thana = CreateGroup(parent, "Fort_Thana");
             PlacePrefabOnTerrain(worldPrefabs["IslandFortress"], thana, terrain, 240f, 580f, 180f, 0.9f);
+            PlaceRealAssetOnTerrain(pfLanternLite, thana, terrain, 236f, 567f, 0f, 1.2f);
+            PlaceRealAssetOnTerrain(pfLanternLite, thana, terrain, 244f, 567f, 0f, 1.2f);
             PlaceFastTravelWaystone(thana, terrain, 240f, 568f, "fort_thana", "Đá Dịch Chuyển — Fort Thana", "", mats);
 
-            // --- 7. RUINS OF KYEBORISM (Swamp Ancient Ruins at 400, y, 590) ---
+            // --- 7. RUINS OF KYEBORISM (Swamp Ancient Sanctuary at 400, y, 590) ---
             Transform ruins = CreateGroup(parent, "Landmark_RuinsOfKyeborism");
-            PlacePrefabOnTerrain(worldPrefabs["AncientRuins"], ruins, terrain, 400f, 590f, 25f);
+            PlaceRealAssetOnTerrain(pfTemple, ruins, terrain, 400f, 593f, 20f, 1.0f);
+            PlaceRealAssetOnTerrain(pfTorii, ruins, terrain, 396f, 582f, 20f, 1.1f);
+            PlaceRealAssetOnTerrain(pfRockGrayLarge, ruins, terrain, 412f, 588f, 45f, 1.3f);
             PlaceFastTravelWaystone(ruins, terrain, 390f, 590f, "ruins_kyeborism", "Đá Cổ — Ruins of Kyeborism", "", mats);
-            SpawnEnemy(pfEnemy, ruins, terrain, "Enemy_Kyeborism_1", 408f, 584f);
-            SpawnEnemy(pfEnemy, ruins, terrain, "Enemy_Kyeborism_2", 395f, 602f);
+            SpawnEnemy(pfEnemy, ruins, terrain, "Enemy_Kyeborism_1", 408f, 581f);
+            SpawnEnemy(pfEnemy, ruins, terrain, "Enemy_Kyeborism_2", 392f, 603f);
 
             // --- 8. BELEGOR (Island Fortress in Villion Bay at 320, y, 480) ---
             Transform belegor = CreateGroup(parent, "Fortress_Belegor");
             PlacePrefabOnTerrain(worldPrefabs["IslandFortress"], belegor, terrain, 320f, 480f, 35f, 1.15f);
-            PlacePrefabOnTerrain(worldPrefabs["PortPier"], belegor, terrain, 332f, 468f, 135f);
+            PlaceRealAssetOnTerrain(pfWoodenPier, belegor, terrain, 333f, 466f, 135f, 1.5f);
+            PlaceBoatInWater(pfBoat, belegor, 340f, 460f, 45f, 1.4f);
             PlaceFastTravelWaystone(belegor, terrain, 328f, 474f, "belegor", "Pháo Đài Đảo Belegor (Dịch chuyển nhanh)", "", mats);
             SpawnEnemy(pfEnemy, belegor, terrain, "Enemy_BelegorGuard", 312f, 486f);
 
             // --- 9. ZOLDRAH (SW Forest City at 230, y, 310) ---
             Transform zoldrah = CreateGroup(parent, "City_Zoldrah");
             PlaceStonePlaza(zoldrah, terrain, 230f, 310f, 16f, mats["StoneRoad"]);
-            PlacePrefabOnTerrain(pfWell, zoldrah, terrain, 230f, 310f, 0f);
-            PlacePrefabOnTerrain(pfHouse, zoldrah, terrain, 218f, 318f, 125f);
-            PlacePrefabOnTerrain(pfHouse, zoldrah, terrain, 242f, 318f, -125f);
-            PlacePrefabOnTerrain(pfHouse, zoldrah, terrain, 218f, 300f, 55f);
-            PlacePrefabOnTerrain(pfBlacksmith, zoldrah, terrain, 243f, 302f, -65f);
+            PlaceRealAssetOnTerrain(pfFountain, zoldrah, terrain, 230f, 310f, 0f, 1.1f);
+            PlaceRealAssetOnTerrain(pfHouseLite, zoldrah, terrain, 217f, 319f, 125f, 1.3f);
+            PlaceRealAssetOnTerrain(pfHouseLite, zoldrah, terrain, 243f, 319f, -125f, 1.3f);
+            PlaceRealAssetOnTerrain(pfHouseLite, zoldrah, terrain, 218f, 300f, 55f, 1.25f);
+            PlacePrefabOnTerrain(pfBlacksmith, zoldrah, terrain, 244f, 301f, -65f);
+            PlaceRealAssetOnTerrain(pfTentYellow, zoldrah, terrain, 224f, 296f, 25f, 1.2f);
+            PlaceRealAssetOnTerrain(pfBonfire, zoldrah, terrain, 227f, 299f, 0f, 1.1f);
             PlaceFastTravelWaystone(zoldrah, terrain, 230f, 298f, "zoldrah", "Đá Dịch Chuyển — Zoldrah", "", mats);
 
-            // --- 10. OELDRAH (Volcanic Lava Fortress at 318, y, 120) ---
+            // --- 10. OELDRAH (Volcanic Skull & Lava Fortress at 318, y, 120) ---
             Transform oeldrah = CreateGroup(parent, "Fortress_Oeldrah");
+            PlaceRealAssetOnTerrain(pfSkullMountain, oeldrah, terrain, 316f, 99f, 15f, 1.45f, 0.8f);
             PlacePrefabOnTerrain(worldPrefabs["VolcanicKeep"], oeldrah, terrain, 318f, 120f, 10f);
-            PlaceFastTravelWaystone(oeldrah, terrain, 312f, 132f, "oeldrah", "Pháo Đài Núi Lửa Oeldrah", "", mats);
+            PlaceRealAssetOnTerrain(pfFire, oeldrah, terrain, 311f, 129f, 0f, 1.8f);
+            PlaceRealAssetOnTerrain(pfFire, oeldrah, terrain, 325f, 129f, 0f, 1.8f);
+            PlaceFastTravelWaystone(oeldrah, terrain, 312f, 134f, "oeldrah", "Pháo Đài Núi Lửa Oeldrah", "", mats);
             SpawnEnemy(pfEnemy, oeldrah, terrain, "Enemy_Oeldrah_1", 328f, 130f);
             SpawnEnemy(pfEnemy, oeldrah, terrain, "Enemy_Oeldrah_2", 306f, 126f);
 
             // --- 11. BELAGUR (SE Coastal Capital at 600, y, 380) ---
             Transform belagur = CreateGroup(parent, "City_Belagur");
-            PlaceStonePlaza(belagur, terrain, 600f, 380f, 16f, mats["StoneRoad"]);
-            PlacePrefabOnTerrain(pfWell, belagur, terrain, 600f, 380f, 0f);
-            PlacePrefabOnTerrain(pfMerchant, belagur, terrain, 613f, 384f, -110f);
-            PlacePrefabOnTerrain(pfHouse, belagur, terrain, 588f, 388f, 120f);
-            PlacePrefabOnTerrain(pfHouse, belagur, terrain, 602f, 394f, 180f);
-            PlacePrefabOnTerrain(pfHouse, belagur, terrain, 614f, 370f, -55f);
-            PlacePrefabOnTerrain(pfLamp, belagur, terrain, 594f, 374f, 0f);
-            PlacePrefabOnTerrain(pfLamp, belagur, terrain, 606f, 374f, 0f);
-            PlacePrefabOnTerrain(worldPrefabs["PortPier"], belagur, terrain, 588f, 366f, 215f);
-            CreateNpc(belagur, terrain, "Ranger_Belagur", "Kiểm Lâm Belagur", 594f, 382f, 90f, new Color(0.24f, 0.72f, 0.42f), dlgRanger, dialogueUi);
+            PlaceStonePlaza(belagur, terrain, 600f, 380f, 17f, mats["StoneRoad"]);
+            PlaceRealAssetOnTerrain(pfFountain, belagur, terrain, 600f, 380f, 0f, 1.15f);
+            PlacePrefabOnTerrain(pfMerchant, belagur, terrain, 614f, 384f, -110f);
+            PlaceRealAssetOnTerrain(pfHouseLite, belagur, terrain, 587f, 389f, 120f, 1.3f);
+            PlaceRealAssetOnTerrain(pfHouseLite, belagur, terrain, 602f, 395f, 180f, 1.35f);
+            PlaceRealAssetOnTerrain(pfHouseLite, belagur, terrain, 615f, 369f, -55f, 1.25f);
+            PlaceRealAssetOnTerrain(pfLanternLite, belagur, terrain, 594f, 374f, 0f, 1.2f);
+            PlaceRealAssetOnTerrain(pfLanternLite, belagur, terrain, 606f, 374f, 0f, 1.2f);
+            PlaceRealAssetOnTerrain(pfCart, belagur, terrain, 591f, 372f, -35f, 1.1f);
+            PlaceRealAssetOnTerrain(pfWoodenPier, belagur, terrain, 584f, 364f, 215f, 1.6f);
+            PlaceBoatInWater(pfBoat, belagur, 577f, 358f, 135f, 1.45f);
+            CreateNpc(belagur, terrain, "Ranger_Belagur", "Kiểm Lâm Belagur", 594f, 382f, 90f, isFemale: true, dlgRanger, dialogueUi);
             PlaceFastTravelWaystone(belagur, terrain, 596f, 370f, "belagur", "Cảng Belagur (Dịch chuyển nhanh)", "", mats);
 
             // --- 12. CELEGON (Eastern Island Outpost at 935, y, 535) ---
             Transform celegon = CreateGroup(parent, "Island_Celegon");
             PlacePrefabOnTerrain(worldPrefabs["IslandFortress"], celegon, terrain, 935f, 535f, -90f, 0.8f);
-            PlacePrefabOnTerrain(worldPrefabs["PortPier"], celegon, terrain, 922f, 535f, -90f);
+            PlaceRealAssetOnTerrain(pfTorii, celegon, terrain, 924f, 535f, -90f, 1.0f);
+            PlaceRealAssetOnTerrain(pfWoodenPier, celegon, terrain, 916f, 535f, -90f, 1.5f);
+            PlaceBoatInWater(pfBoat, celegon, 907f, 533f, 0f, 1.4f);
             PlaceFastTravelWaystone(celegon, terrain, 926f, 535f, "celegon", "Bến Đảo Celegon (Dịch chuyển nhanh)", "", mats);
 
-            // --- 13. THE BARRENS (SE Arid Desert Outpost at 790, y, 210) ---
+            // --- 13. THE BARRENS (SE Arid Desert Pyramids & Sphinx at 790, y, 210) ---
             Transform barrens = CreateGroup(parent, "Outpost_TheBarrens");
-            PlacePrefabOnTerrain(worldPrefabs["AncientRuins"], barrens, terrain, 790f, 210f, 75f, 0.85f);
+            PlaceRealAssetOnTerrain(pfPyramid1, barrens, terrain, 804f, 224f, 20f, 1.4f, 0.4f);
+            PlaceRealAssetOnTerrain(pfPyramid2, barrens, terrain, 774f, 198f, -15f, 1.25f, 0.4f);
+            PlaceRealAssetOnTerrain(pfSphinx, barrens, terrain, 792f, 206f, -35f, 1.25f, 0.25f);
+            PlaceRealAssetOnTerrain(pfPalmLarge, barrens, terrain, 780f, 219f, 40f, 1.35f);
+            PlaceRealAssetOnTerrain(pfPalmLarge, barrens, terrain, 786f, 223f, -20f, 1.2f);
             PlaceFastTravelWaystone(barrens, terrain, 782f, 214f, "the_barrens", "Ốc Đảo The Barrens (Dịch chuyển nhanh)", "", mats);
-            SpawnEnemy(pfEnemy, barrens, terrain, "Enemy_Barrens_1", 802f, 216f);
-            SpawnEnemy(pfEnemy, barrens, terrain, "Enemy_Barrens_2", 796f, 198f);
+            SpawnEnemy(pfEnemy, barrens, terrain, "Enemy_Barrens_1", 802f, 210f);
+            SpawnEnemy(pfEnemy, barrens, terrain, "Enemy_Barrens_2", 790f, 195f);
 
-            // --- 14. O'HIMA (Glowing Giant Sea Whirlpool at 610, 18.4, 255) ---
+            // --- 14. O'HIMA & STORM ISLES (Whirlpool + Shipwrecks) ---
             Transform ohima = CreateGroup(parent, "Wonder_OHimaWhirlpool");
             GameObject vortex = (GameObject)PrefabUtility.InstantiatePrefab(worldPrefabs["WhirlpoolVortex"], ohima);
             vortex.transform.position = new Vector3(610f, WaterLevel + 0.35f, 255f);
+            PlaceRealAssetOnTerrain(pfShipwreck, ohima, terrain, 520f, 240f, 42f, 1.15f, 0.6f);
+            PlaceRealAssetOnTerrain(pfShipwreck, ohima, terrain, 642f, 148f, -128f, 1.0f, 0.6f);
 
             // --- 15. Minimap-only Landmark Markers (Layer = Minimap) ---
             Transform iconsGroup = CreateGroup(parent, "MinimapLandmarkIcons");
@@ -709,6 +822,9 @@ namespace GameProject.EditorTools
 
         private static void BuildBridgesAndDocks(Transform parent, Terrain terrain, Dictionary<string, GameObject> worldPrefabs)
         {
+            const string palmov = "Assets/Palmov Island/Low Poly Atmospheric Locations Pack/Prefabs";
+            GameObject pfWoodenPier = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Environment/wooden pier.prefab");
+
             // Bridge 1: Northwood Channel grand stone bridge connecting North mainland to SE continent
             GameObject northwoodBridge = (GameObject)PrefabUtility.InstantiatePrefab(worldPrefabs["StoneBridge"], parent);
             northwoodBridge.name = "Bridge_NorthwoodChannel";
@@ -724,8 +840,9 @@ namespace GameProject.EditorTools
             belegorBridge.transform.localScale = new Vector3(0.95f, 1f, 1.85f);
 
             // Ferry Dock Pair across Southern Tidal Flow (Zoldrah East Shore <-> Belagur West Shore)
-            PlaceFerryPier(worldPrefabs["PortPier"], parent, terrain, 345f, 318f, 82f, "zoldrah", "Bến Phà Zoldrah → Sang Belagur", "belagur");
-            PlaceFerryPier(worldPrefabs["PortPier"], parent, terrain, 542f, 392f, -95f, "belagur", "Bến Phà Belagur → Sang Zoldrah", "zoldrah");
+            GameObject dockPrefab = pfWoodenPier != null ? pfWoodenPier : worldPrefabs["PortPier"];
+            PlaceFerryPier(dockPrefab, parent, terrain, 345f, 318f, 82f, "zoldrah", "Bến Phà Zoldrah → Sang Belagur", "belagur");
+            PlaceFerryPier(dockPrefab, parent, terrain, 542f, 392f, -95f, "belagur", "Bến Phà Belagur → Sang Zoldrah", "zoldrah");
         }
 
         private static void PlaceFerryPier(
@@ -739,11 +856,9 @@ namespace GameProject.EditorTools
             string label,
             string destinationId)
         {
-            GameObject pier = (GameObject)PrefabUtility.InstantiatePrefab(pierPrefab, parent);
+            GameObject pier = PlaceRealAssetOnTerrain(pierPrefab, parent, terrain, x, z, yaw, 1.6f, 0.35f);
+            if (pier == null) return;
             pier.name = $"FerryDock_{localLocId}_to_{destinationId}";
-            float y = Mathf.Max(WaterLevel + 0.6f, SampleTerrain(terrain, x, z));
-            pier.transform.position = new Vector3(x, y, z);
-            pier.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
 
             FastTravelPointInteractable ft = pier.GetComponent<FastTravelPointInteractable>();
             if (ft == null) ft = pier.AddComponent<FastTravelPointInteractable>();
@@ -752,18 +867,48 @@ namespace GameProject.EditorTools
 
         private static void PopulateBiomeVegetation(Transform parent, Terrain terrain, Dictionary<string, GameObject> worldPrefabs)
         {
-            GameObject pfGreenTree = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Environment/Prop_Tree.prefab");
-            GameObject pfRock = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Environment/Prop_Rock.prefab");
-            GameObject pfSnowPine = worldPrefabs["SnowPine"];
-            GameObject pfGoldenTree = worldPrefabs["GoldenTree"];
-            GameObject pfCactus = worldPrefabs["Cactus"];
+            const string palmov = "Assets/Palmov Island/Low Poly Atmospheric Locations Pack/Prefabs";
+
+            GameObject[] winterFirs =
+            {
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Fir trees winter/fir tree winter large.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Fir trees winter/fir tree winter medium.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Fir trees winter/fir tree winter small.prefab"),
+            };
+            GameObject[] autumnTrees =
+            {
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Autumn trees/autumn tree.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Autumn trees/autumn tree 2.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Autumn trees/autumn tree 3.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Autumn fir trees/autumn pine tree medium.prefab"),
+            };
+            GameObject[] temperateTrees =
+            {
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Fir trees/fir tree large.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Fir trees/fir tree medium.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Fir trees/pine tree large.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/tree.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/tree 2.prefab"),
+            };
+            GameObject[] cacti =
+            {
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Plants/Cacti/cactus.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Plants/Cacti/cactus 2.prefab"),
+                AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Plants/Cacti/cactus 3.prefab"),
+            };
+            GameObject pfDryTree = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Dry trees/dry tree.prefab");
+            GameObject pfDryTree2 = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Trees/Dry trees/dry tree 2.prefab");
+            GameObject pfDesertStone = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Stones/Desert stones/desert stone small.prefab");
+            GameObject pfLargeStone = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Stones/Stones large/stone large.prefab");
+            GameObject pfDarkStone = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Stones/Stones large gray blue/stone large gray blue.prefab");
+            GameObject pfWinterStones = AssetDatabase.LoadAssetAtPath<GameObject>($"{palmov}/Stones/stones group winter.prefab");
 
             System.Random rng = new System.Random(20261213);
             int placed = 0;
             int attempts = 0;
-            const int targetProps = 260;
+            const int targetProps = 275;
 
-            while (placed < targetProps && attempts < 2600)
+            while (placed < targetProps && attempts < 2800)
             {
                 attempts++;
                 float wx = (float)(rng.NextDouble() * (WorldSize - 80.0) + 40.0);
@@ -783,45 +928,43 @@ namespace GameProject.EditorTools
                     continue;
                 }
 
-                if (IsInsideAnyCityPad(wx, wz, 28f))
+                if (IsInsideAnyCityPad(wx, wz, 30f))
                 {
                     continue;
                 }
 
-                // Choose biome-accurate prop
                 GameObject chosen;
                 float scale;
                 if (EllipseMask(u, v, 0.80f, 0.22f, 0.13f, 0.11f) > 0.25f)
                 {
-                    // The Barrens: cacti & desert rocks
-                    chosen = rng.NextDouble() < 0.65 ? pfCactus : pfRock;
-                    scale = 0.9f + (float)rng.NextDouble() * 0.7f;
+                    // The Barrens: cacti, dry trees & desert boulders
+                    double roll = rng.NextDouble();
+                    chosen = roll < 0.52 ? cacti[rng.Next(cacti.Length)] : (roll < 0.72 ? pfDryTree : pfDesertStone);
+                    scale = roll < 0.52 ? 1.15f + (float)rng.NextDouble() * 0.7f : 1.3f + (float)rng.NextDouble() * 1.1f;
                 }
                 else if (EllipseMask(u, v, 0.315f, 0.12f, 0.095f, 0.085f) > 0.25f)
                 {
-                    // Oeldrah volcanic boulders
-                    chosen = pfRock;
-                    scale = 1.2f + (float)rng.NextDouble() * 1.4f;
+                    // Oeldrah volcanic boulders & charred trees
+                    chosen = rng.NextDouble() < 0.65 ? pfDarkStone : pfDryTree2;
+                    scale = 1.1f + (float)rng.NextDouble() * 0.9f;
                 }
                 else if (v > 0.76f || EllipseMask(u, v, 0.79f, 0.72f, 0.11f, 0.09f) > 0.25f)
                 {
-                    // Northern snowbelt & Seat of Aghol pine forests
-                    chosen = pfSnowPine;
-                    scale = 1.1f + (float)rng.NextDouble() * 0.85f;
+                    // Northern snowbelt & Seat of Aghol winter pines
+                    chosen = rng.NextDouble() < 0.86 ? winterFirs[rng.Next(winterFirs.Length)] : pfWinterStones;
+                    scale = 1.0f + (float)rng.NextDouble() * 0.75f;
                 }
                 else if (EllipseMask(u, v, 0.64f, 0.44f, 0.09f, 0.07f) > 0.20f)
                 {
-                    // Golden Grove
-                    chosen = pfGoldenTree;
-                    scale = 1.1f + (float)rng.NextDouble() * 0.7f;
+                    // Golden Grove autumn foliage
+                    chosen = autumnTrees[rng.Next(autumnTrees.Length)];
+                    scale = 1.05f + (float)rng.NextDouble() * 0.65f;
                 }
                 else
                 {
                     // Temperate green woods (Xhalleah, Zoldrah, Ferion Woods, Storm Isles)
-                    chosen = rng.NextDouble() < 0.84 ? pfGreenTree : pfRock;
-                    scale = chosen == pfGreenTree
-                        ? 1.15f + (float)rng.NextDouble() * 0.75f
-                        : 0.9f + (float)rng.NextDouble() * 0.9f;
+                    chosen = rng.NextDouble() < 0.86 ? temperateTrees[rng.Next(temperateTrees.Length)] : pfLargeStone;
+                    scale = 1.0f + (float)rng.NextDouble() * 0.7f;
                 }
 
                 if (chosen == null)
@@ -829,10 +972,7 @@ namespace GameProject.EditorTools
                     continue;
                 }
 
-                GameObject inst = (GameObject)PrefabUtility.InstantiatePrefab(chosen, parent);
-                inst.transform.position = new Vector3(wx, h - 0.1f, wz);
-                inst.transform.rotation = Quaternion.Euler(0f, (float)(rng.NextDouble() * 360.0), 0f);
-                inst.transform.localScale = Vector3.one * scale;
+                PlaceRealAssetOnTerrain(chosen, parent, terrain, wx, wz, (float)(rng.NextDouble() * 360.0), scale, 0.12f);
                 placed++;
             }
         }
@@ -841,7 +981,7 @@ namespace GameProject.EditorTools
         // PLAYER, CAMERAS, GAMEPLAY & UI WIRING
         // =====================================================================
 
-        private static GameObject SpawnPlayer(Vector3 position)
+        private static GameObject SpawnPlayer(Vector3 position, GameObject mountPrefab)
         {
             GameObject playerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/Player.prefab");
             GameObject player = playerPrefab != null
@@ -850,6 +990,16 @@ namespace GameProject.EditorTools
             player.name = "Player";
             player.transform.position = position;
             player.transform.rotation = Quaternion.identity;
+
+            FlyingMountController mountCtrl = player.GetComponent<FlyingMountController>();
+            if (mountCtrl == null)
+            {
+                mountCtrl = player.AddComponent<FlyingMountController>();
+            }
+            SerializedObject mountSo = new SerializedObject(mountCtrl);
+            SetObjProp(mountSo, "mountPrefab", mountPrefab);
+            mountSo.ApplyModifiedPropertiesWithoutUndo();
+
             return player;
         }
 
@@ -863,12 +1013,13 @@ namespace GameProject.EditorTools
             cam.cullingMask = ~(1 << minimapLayer);
             camObj.AddComponent<AudioListener>();
 
-            // Attach URP Additional Camera Data if available
-            Type urpCamType = Type.GetType("UnityEngine.Rendering.Universal.UniversalAdditionalCameraData, Unity.RenderPipelines.Universal.Runtime");
-            if (urpCamType != null && camObj.GetComponent(urpCamType) == null)
+            UniversalAdditionalCameraData urpData = camObj.GetComponent<UniversalAdditionalCameraData>();
+            if (urpData == null)
             {
-                camObj.AddComponent(urpCamType);
+                urpData = camObj.AddComponent<UniversalAdditionalCameraData>();
             }
+            urpData.renderPostProcessing = true;
+            urpData.volumeLayerMask = ~0;
 
             camObj.AddComponent<CameraShake>();
             ThirdPersonCameraController orbit = camObj.AddComponent<ThirdPersonCameraController>();
@@ -1093,6 +1244,10 @@ namespace GameProject.EditorTools
                 ["WhirlpoolGlow"] = CreateMat($"{WorldMatDir}/Mat_WhirlpoolGlow.mat", urpLit, new Color(0.32f, 0.90f, 1.0f), 0.7f, 0f, true, new Color(0.55f, 1.85f, 2.2f)),
                 ["WaystoneGlow"] = CreateMat($"{WorldMatDir}/Mat_WaystoneGlow.mat", urpLit, new Color(0.45f, 0.85f, 1.0f), 0.6f, 0f, true, new Color(0.4f, 1.2f, 1.8f)),
                 ["MinimapGold"] = CreateMat($"{WorldMatDir}/Mat_MinimapGold.mat", urpLit, new Color(1.0f, 0.82f, 0.26f), 0.2f, 0f, true, new Color(1.1f, 0.85f, 0.2f)),
+                ["MountArmor"] = CreateMat($"{WorldMatDir}/Mat_MountArmor.mat", urpLit, new Color(0.95f, 0.86f, 0.56f), 0.55f, 0.45f, false, Color.black),
+                ["MountEnergy"] = CreateMat($"{WorldMatDir}/Mat_MountEnergy.mat", urpLit, new Color(0.28f, 0.88f, 1.0f), 0.72f, 0.1f, true, new Color(0.45f, 1.55f, 1.9f)),
+                ["MountWing"] = CreateMat($"{WorldMatDir}/Mat_MountWing.mat", urpLit, new Color(0.18f, 0.58f, 0.92f), 0.45f, 0.15f, true, new Color(0.16f, 0.58f, 1.05f)),
+                ["TrailParticle"] = CreateMat($"{WorldMatDir}/Mat_MountTrailParticle.mat", Shader.Find("Universal Render Pipeline/Particles/Unlit"), new Color(0.45f, 0.95f, 1.0f, 0.85f), 0.1f, 0f, false, Color.black),
             };
 
             return mats;
@@ -1272,10 +1427,100 @@ namespace GameProject.EditorTools
                     mr.receiveShadows = false;
                     root.layer = minimapLayer;
                     UnityEngine.Object.DestroyImmediate(disc);
+                }),
+
+                ["MountFlying"] = BuildAndSavePrefab(MountPrefabPath, root =>
+                {
+                    // Sleek Celestial Sky Phoenix / Energy Dragon (swappable 3D model)
+                    AddBox(root, "TorsoCore", new Vector3(0f, 0f, 0.05f), new Vector3(0.72f, 0.48f, 2.15f), mats["MountArmor"], hasCollider: false);
+                    AddBox(root, "SaddlePad", new Vector3(0f, 0.28f, -0.05f), new Vector3(0.56f, 0.14f, 0.82f), mats["MountWing"], hasCollider: false);
+                    AddBox(root, "ChestKeel", new Vector3(0f, -0.08f, 1.18f), new Vector3(0.56f, 0.40f, 0.65f), mats["MountEnergy"], hasCollider: false);
+
+                    GameObject neck = AddBox(root, "Neck", new Vector3(0f, 0.34f, 1.48f), new Vector3(0.34f, 0.34f, 0.85f), mats["MountArmor"], hasCollider: false);
+                    neck.transform.localRotation = Quaternion.Euler(-22f, 0f, 0f);
+                    AddBox(root, "Head", new Vector3(0f, 0.56f, 2.02f), new Vector3(0.42f, 0.32f, 0.72f), mats["MountArmor"], hasCollider: false);
+                    AddBox(root, "Snout", new Vector3(0f, 0.50f, 2.48f), new Vector3(0.24f, 0.18f, 0.42f), mats["MountEnergy"], hasCollider: false);
+                    GameObject crest = AddBox(root, "CrownCrest", new Vector3(0f, 0.78f, 1.88f), new Vector3(0.10f, 0.24f, 0.58f), mats["MountEnergy"], hasCollider: false);
+                    crest.transform.localRotation = Quaternion.Euler(-24f, 0f, 0f);
+
+                    GameObject tail1 = AddBox(root, "TailSeg1", new Vector3(0f, 0.04f, -1.45f), new Vector3(0.38f, 0.22f, 1.05f), mats["MountArmor"], hasCollider: false);
+                    tail1.transform.localRotation = Quaternion.Euler(8f, 0f, 0f);
+                    AddBox(root, "TailFin", new Vector3(0f, 0.16f, -2.25f), new Vector3(0.95f, 0.08f, 0.82f), mats["MountEnergy"], hasCollider: false);
+
+                    CreateMountWing(root.transform, "LeftWingPivot", -1f, mats["MountArmor"], mats["MountWing"], mats["MountEnergy"], mats["TrailParticle"]);
+                    CreateMountWing(root.transform, "RightWingPivot", 1f, mats["MountArmor"], mats["MountWing"], mats["MountEnergy"], mats["TrailParticle"]);
+
+                    // Hyper-boost wind particle stream (keep velocityOverLifetime disabled to prevent curve-mode warnings)
+                    GameObject windGo = new GameObject("BoostWindVFX");
+                    windGo.transform.SetParent(root.transform);
+                    windGo.transform.localPosition = new Vector3(0f, 0.15f, 1.8f);
+                    windGo.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                    ParticleSystem ps = windGo.AddComponent<ParticleSystem>();
+                    ParticleSystem.MainModule main = ps.main;
+                    main.playOnAwake = false;
+                    main.loop = true;
+                    main.duration = 1.0f;
+                    main.startLifetime = new ParticleSystem.MinMaxCurve(0.28f, 0.45f);
+                    main.startSpeed = new ParticleSystem.MinMaxCurve(22f, 34f);
+                    main.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.16f);
+                    main.startColor = new ParticleSystem.MinMaxGradient(new Color(0.55f, 0.96f, 1f, 0.8f));
+                    main.simulationSpace = ParticleSystemSimulationSpace.Local;
+
+                    ParticleSystem.EmissionModule emission = ps.emission;
+                    emission.rateOverTime = 45f;
+
+                    ParticleSystem.ShapeModule shape = ps.shape;
+                    shape.shapeType = ParticleSystemShapeType.Box;
+                    shape.scale = new Vector3(2.8f, 1.0f, 0.2f);
+
+                    ParticleSystemRenderer psr = windGo.GetComponent<ParticleSystemRenderer>();
+                    psr.sharedMaterial = mats["TrailParticle"];
+                    psr.renderMode = ParticleSystemRenderMode.Stretch;
+                    psr.lengthScale = 5.0f;
                 })
             };
 
             return prefabs;
+        }
+
+        private static void CreateMountWing(
+            Transform mountRoot,
+            string pivotName,
+            float sideSign,
+            Material armorMat,
+            Material wingMat,
+            Material energyMat,
+            Material trailMat)
+        {
+            GameObject pivot = new GameObject(pivotName);
+            pivot.transform.SetParent(mountRoot);
+            pivot.transform.localPosition = new Vector3(sideSign * 0.34f, 0.14f, 0.32f);
+
+            GameObject innerBone = AddBox(pivot, "InnerBone", new Vector3(sideSign * 0.95f, 0.04f, -0.05f), new Vector3(1.85f, 0.14f, 0.24f), armorMat, hasCollider: false);
+            innerBone.transform.localRotation = Quaternion.Euler(0f, sideSign * -12f, 0f);
+
+            GameObject innerMembrane = AddBox(pivot, "InnerMembrane", new Vector3(sideSign * 0.95f, 0f, -0.45f), new Vector3(1.85f, 0.05f, 0.95f), wingMat, hasCollider: false);
+            innerMembrane.transform.localRotation = Quaternion.Euler(0f, sideSign * -12f, 0f);
+
+            GameObject outerTip = AddBox(pivot, "OuterFeather", new Vector3(sideSign * 2.25f, 0.08f, -0.42f), new Vector3(1.35f, 0.06f, 0.65f), energyMat, hasCollider: false);
+            outerTip.transform.localRotation = Quaternion.Euler(0f, sideSign * -24f, sideSign * 6f);
+
+            GameObject trailAnchor = new GameObject("WingTipTrail");
+            trailAnchor.transform.SetParent(pivot.transform);
+            trailAnchor.transform.localPosition = new Vector3(sideSign * 2.85f, 0.1f, -0.6f);
+
+            TrailRenderer tr = trailAnchor.AddComponent<TrailRenderer>();
+            tr.sharedMaterial = trailMat;
+            tr.time = 0.42f;
+            tr.minVertexDistance = 0.18f;
+            tr.startWidth = 0.24f;
+            tr.endWidth = 0.02f;
+            tr.emitting = false;
+            Gradient grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(new Color(0.45f, 0.95f, 1f), 0f), new GradientColorKey(new Color(1f, 0.84f, 0.36f), 1f) },
+                new[] { new GradientAlphaKey(0.85f, 0f), new GradientAlphaKey(0f, 1f) });
+            tr.colorGradient = grad;
         }
 
         private static void CreateVortexRing(Transform parent, string name, float radius, int segments, Material mat, float speed)
@@ -1328,6 +1573,72 @@ namespace GameProject.EditorTools
             return inst;
         }
 
+        private static GameObject PlaceRealAssetOnTerrain(
+            GameObject prefab,
+            Transform parent,
+            Terrain terrain,
+            float x,
+            float z,
+            float yaw,
+            float scale = 1f,
+            float sinkOffset = 0.05f)
+        {
+            if (prefab == null) return null;
+            float terrainY = SampleTerrain(terrain, x, z);
+            GameObject inst = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent);
+            inst.transform.position = new Vector3(x, terrainY, z);
+            inst.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            inst.transform.localScale = Vector3.one * scale;
+
+            Renderer[] renderers = inst.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length > 0)
+            {
+                Bounds combined = renderers[0].bounds;
+                for (int i = 1; i < renderers.Length; i++)
+                {
+                    combined.Encapsulate(renderers[i].bounds);
+                }
+
+                float deltaY = terrainY - combined.min.y - sinkOffset;
+                inst.transform.position = new Vector3(x, terrainY + deltaY, z);
+
+                foreach (BoxCollider bc in inst.GetComponentsInChildren<BoxCollider>(true))
+                {
+                    Vector3 ls = bc.transform.lossyScale;
+                    if (ls.x < 0f || ls.y < 0f || ls.z < 0f)
+                    {
+                        bc.enabled = false;
+                    }
+                    else if (bc.size.x < 0f || bc.size.y < 0f || bc.size.z < 0f)
+                    {
+                        bc.size = new Vector3(Mathf.Abs(bc.size.x), Mathf.Abs(bc.size.y), Mathf.Abs(bc.size.z));
+                    }
+                }
+
+                if (inst.GetComponentsInChildren<Collider>(true).Length == 0)
+                {
+                    BoxCollider fallbackCol = inst.AddComponent<BoxCollider>();
+                    fallbackCol.center = inst.transform.InverseTransformPoint(combined.center + Vector3.up * deltaY);
+                    fallbackCol.size = new Vector3(
+                        Mathf.Max(0.4f, combined.size.x / Mathf.Max(0.01f, scale)),
+                        Mathf.Max(0.4f, combined.size.y / Mathf.Max(0.01f, scale)),
+                        Mathf.Max(0.4f, combined.size.z / Mathf.Max(0.01f, scale)));
+                }
+            }
+
+            return inst;
+        }
+
+        private static GameObject PlaceBoatInWater(GameObject prefab, Transform parent, float x, float z, float yaw, float scale = 1f)
+        {
+            if (prefab == null) return null;
+            GameObject inst = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent);
+            inst.transform.position = new Vector3(x, WaterLevel - 0.1f, z);
+            inst.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            inst.transform.localScale = Vector3.one * scale;
+            return inst;
+        }
+
         private static void PlaceFastTravelWaystone(
             Transform parent,
             Terrain terrain,
@@ -1362,7 +1673,7 @@ namespace GameProject.EditorTools
             float x,
             float z,
             float yaw,
-            Color bodyColor,
+            bool isFemale,
             DialogueData dialogueData,
             DialogueUiController dialogueUi)
         {
@@ -1372,21 +1683,26 @@ namespace GameProject.EditorTools
             npc.transform.position = new Vector3(x, y, z);
             npc.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
 
-            Material bodyMat = CreateMat($"{WorldMatDir}/Mat_NPC_{objName}.mat", Shader.Find("Universal Render Pipeline/Lit"), bodyColor, 0.2f, 0f, false, Color.black);
-            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            body.name = "Body";
-            body.transform.SetParent(npc.transform);
-            body.transform.localPosition = new Vector3(0f, 1.0f, 0f);
-            body.GetComponent<MeshRenderer>().sharedMaterial = bodyMat;
-            UnityEngine.Object.DestroyImmediate(body.GetComponent<Collider>());
+            string modelPath = isFemale
+                ? "Assets/RPG Tiny Hero Duo/Prefab/FemaleCharacterPolyart.prefab"
+                : "Assets/RPG Tiny Hero Duo/Prefab/MaleCharacterPolyart.prefab";
+            GameObject modelPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            RuntimeAnimatorController animCtrl = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/_Project/Animations/Player_Animator.controller");
 
-            GameObject visor = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            visor.name = "FacingVisor";
-            visor.transform.SetParent(npc.transform);
-            visor.transform.localPosition = new Vector3(0f, 1.48f, 0.45f);
-            visor.transform.localScale = new Vector3(0.45f, 0.22f, 0.22f);
-            visor.GetComponent<MeshRenderer>().sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>($"{WorldMatDir}/Mat_SnowCap.mat");
-            UnityEngine.Object.DestroyImmediate(visor.GetComponent<Collider>());
+            if (modelPrefab != null)
+            {
+                GameObject model = (GameObject)PrefabUtility.InstantiatePrefab(modelPrefab, npc.transform);
+                model.name = "CharacterModel";
+                model.transform.localPosition = Vector3.zero;
+                model.transform.localRotation = Quaternion.identity;
+                model.transform.localScale = Vector3.one;
+                Animator anim = model.GetComponentInChildren<Animator>();
+                if (anim != null && animCtrl != null)
+                {
+                    anim.runtimeAnimatorController = animCtrl;
+                    anim.applyRootMotion = false;
+                }
+            }
 
             CapsuleCollider col = npc.AddComponent<CapsuleCollider>();
             col.center = new Vector3(0f, 1.0f, 0f);
@@ -1668,9 +1984,41 @@ namespace GameProject.EditorTools
             EditorBuildSettings.scenes = list.ToArray();
         }
 
+        private static void EnsureThirdPartyAssetsUseUrpLit()
+        {
+            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
+            if (urpLit == null) return;
+
+            string[] matPaths =
+            {
+                "Assets/FantasyMedievalTown_LITE/Materials/MedievalTownLite_MAIN.mat",
+                "Assets/FantasyMedievalTown_LITE/Materials/MedievalTownLite_BG.mat",
+                "Assets/FantasyMedievalTown_LITE/Materials/MedievalTownLite_Emission.mat",
+                "Assets/FantasyMedievalTown_LITE/Materials/MedievalTownLite_Glass.mat",
+                "Assets/FantasyMedievalTown_LITE/Materials/MedievalTownLite_Nature.mat",
+                "Assets/Palmov Island/Low Poly Atmospheric Locations Pack/Materials/mat main.mat"
+            };
+
+            foreach (string p in matPaths)
+            {
+                Material m = AssetDatabase.LoadAssetAtPath<Material>(p);
+                if (m == null || (m.shader != null && m.shader.name.StartsWith("Universal Render Pipeline/")))
+                {
+                    continue;
+                }
+
+                Texture mainTex = m.HasProperty("_MainTex") ? m.GetTexture("_MainTex") : null;
+                Color col = m.HasProperty("_Color") ? m.GetColor("_Color") : Color.white;
+                m.shader = urpLit;
+                if (mainTex != null && m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", mainTex);
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", col);
+                EditorUtility.SetDirty(m);
+            }
+        }
+
         private static void EnsureDirectories()
         {
-            string[] dirs = { TerrainDir, WorldMatDir, WorldPrefabDir, TexturesDir };
+            string[] dirs = { TerrainDir, WorldMatDir, WorldPrefabDir, TexturesDir, SettingsDir };
             foreach (string dir in dirs)
             {
                 if (!Directory.Exists(dir))
