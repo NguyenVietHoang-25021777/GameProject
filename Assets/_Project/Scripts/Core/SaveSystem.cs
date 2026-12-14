@@ -14,6 +14,7 @@ namespace GameProject.Core
     [Serializable]
     public class GameSaveData
     {
+        public int saveFormatVersion = 2;
         public string sceneName;
         public float currentHealth = 100f;
         public float currentStamina = 100f;
@@ -606,6 +607,11 @@ namespace GameProject.Core
 
                 if (data.equippedSkills != null && data.equippedSkills.Count > 0)
                 {
+                    for (int i = 0; i < data.equippedSkills.Count; i++)
+                    {
+                        data.equippedSkills[i]?.MigrateLegacyIfNeeded();
+                    }
+
                     detector.ImportSkills(data.equippedSkills);
                 }
             }

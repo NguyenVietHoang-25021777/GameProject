@@ -69,6 +69,7 @@ namespace GameProject.Player
 
         public bool IsGrounded => _controller != null && _controller.isGrounded;
         public bool IsSprinting { get; private set; }
+        public float MoveSpeedMultiplier { get; set; } = 1f;
         public float CurrentHorizontalSpeed => _currentSpeed;
         public float VerticalVelocity => _verticalVelocity;
         public Vector3 HorizontalVelocity { get; private set; }
@@ -196,7 +197,8 @@ namespace GameProject.Player
             float targetSpeed = 0f;
             if (hasInput)
             {
-                targetSpeed = IsSprinting ? sprintSpeed : walkSpeed;
+                float speedMult = Mathf.Clamp(MoveSpeedMultiplier, 0.25f, 2.5f);
+                targetSpeed = (IsSprinting ? sprintSpeed : walkSpeed) * speedMult;
             }
 
             if (controlsBlocked)

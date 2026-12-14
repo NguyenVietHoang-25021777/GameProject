@@ -98,11 +98,14 @@ namespace GameProject.Enemies
         private float _burnTickTimer;
         private float _slowTimer;
         private float _slowSpeedMultiplier = 1f;
+        private float _stunFreezeTimer;
         private GameObject _activeBurnVfx;
         private GameObject _activeFrostVfx;
         private bool _isDying;
         private bool _defeatReported;
         private float _currentMoveSpeed;
+
+        public bool IsStunnedOrFrozen => _stunFreezeTimer > 0f;
 
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int ColorId = Shader.PropertyToID("_Color");
@@ -217,9 +220,43 @@ namespace GameProject.Enemies
                 return;
             }
 
-            UpdateStateMachine();
+            if (_stunFreezeTimer > 0f)
+            {
+                _stunFreezeTimer = Mathf.Max(0f, _stunFreezeTimer - Time.deltaTime);
+            }
+            else
+            {
+                UpdateStateMachine();
+            }
+
             ApplyGravityAndKnockback();
             UpdateAnimatorSpeed();
+        }
+
+        public void ApplyStunOrFreeze(float duration)
+        {
+            if (!IsAlive || duration <= 0f)
+            {
+                return;
+            }
+
+            _stunFreezeTimer = Mathf.Max(_stunFreezeTimer, duration);
+            _pendingMoveVelocity = Vector3.zero;
+            _currentMoveSpeed = 0f;
+        }
+
+        public void ApplyExternalImpulse(Vector3 impulse)
+        {
+            if (!IsAlive)
+            {
+                return;
+            }
+
+            _knockbackVelocity += new Vector3(impulse.x, 0f, impulse.z);
+            if (impulse.y > 0f && _controller != null && _controller.isGrounded)
+            {
+                _verticalVelocity = Mathf.Max(_verticalVelocity, impulse.y);
+            }
         }
 
         public void ApplyBurn(float duration, float damagePerSecond)
@@ -684,8 +721,10 @@ namespace GameProject.Enemies
             _burnTickTimer = 0f;
             _slowTimer = 0f;
             _slowSpeedMultiplier = 1f;
+            _stunFreezeTimer = 0f;
             ClearBurnDebuffVfx();
             ClearFrostDebuffVfx();
+            GetComponent<ElementalStatusHandler>()?.ClearAllOnDeath();
             _currentMoveSpeed = 0f;
             _pendingMoveVelocity = Vector3.zero;
 

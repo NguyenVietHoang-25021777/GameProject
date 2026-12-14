@@ -1260,6 +1260,7 @@ GameObject:
   - component: {fileID: 413513355}
   - component: {fileID: 413513354}
   - component: {fileID: 413513353}
+  - component: {fileID: 413513357}
   m_Layer: 0
   m_Name: FeedbackSystems
   m_TagString: Untagged
@@ -1280,9 +1281,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GameProject.Feedback.VfxFeedbackManager
   hitSparkPrefab: {fileID: 7877656092259940958, guid: fa537aa6a25aa8a4abdfb30be72a4e1b, type: 3}
-  shockwavePrefab: {fileID: 3027934939458613184, guid: 3902b69ccc2813742a9fac780156bd59, type: 3}
-  lungeDashPrefab: {fileID: 6457291367837218107, guid: 8c10d63479091ae4aa678249f394d7a1, type: 3}
-  healPrefab: {fileID: 5636299132256343678, guid: 138579a8806b89743b4e85107f06aba5, type: 3}
+  shockwavePrefab: {fileID: 1512311947828781568, guid: 68fa831a2845dc74ea14865f81db5e73, type: 3}
+  lungeDashPrefab: {fileID: 3682131343493033198, guid: 4544e0aaa75b96545ae5186d67ca9733, type: 3}
+  healPrefab: {fileID: 2928378181307202088, guid: a3d9382ab03f3b844a67c5477a137b9e, type: 3}
 --- !u!114 &413513354
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1417,6 +1418,18 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &413513357
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 413513352}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: dfca974baddb668479df6b3e877668a9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::GameProject.Feedback.HitStopManager
 --- !u!1 &417348256
 GameObject:
   m_ObjectHideFlags: 0
@@ -2226,7 +2239,10 @@ MonoBehaviour:
   comboDetector: {fileID: 668462845}
   meleeAttack: {fileID: 668462844}
   playerInteractor: {fileID: 668462843}
+  playerStats: {fileID: 0}
   skillCreator: {fileID: 1167460193}
+  pauseMenu: {fileID: 0}
+  gameOver: {fileID: 0}
 --- !u!114 &891727265
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2635,6 +2651,8 @@ MonoBehaviour:
   playerStats: {fileID: 668462846}
   skillCreator: {fileID: 1167460193}
   dialogueUi: {fileID: 891727264}
+  worldMap: {fileID: 0}
+  gameOver: {fileID: 0}
 --- !u!114 &982461218
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3204,6 +3222,10 @@ MonoBehaviour:
   cameraController: {fileID: 1386320857}
   meleeAttack: {fileID: 668462844}
   playerInteractor: {fileID: 668462843}
+  playerStats: {fileID: 0}
+  pauseMenu: {fileID: 0}
+  dialogueUi: {fileID: 0}
+  gameOver: {fileID: 0}
 --- !u!114 &1167460194
 MonoBehaviour:
   m_ObjectHideFlags: 0

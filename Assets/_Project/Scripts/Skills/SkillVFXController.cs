@@ -27,11 +27,23 @@ namespace GameProject.Skills
         [SerializeField] private GameObject vfxFrostDebuff;
         [SerializeField] private GameObject vfxMeleeSlashTrail;
 
+        [Header("Shared VFX Textures & Meshes (Used by ElementalVFXFactory)")]
+        [SerializeField] private Texture2D texSoftGlow;
+        [SerializeField] private Texture2D texSparkStreak;
+        [SerializeField] private Texture2D texMagicRing;
+        [SerializeField] private Texture2D texSmokePuff;
+        [SerializeField] private Mesh meshCrystalSpire;
+
         private bool _flipNextMeleeSlash;
 
         public GameObject BurnDebuffPrefab => vfxBurnDebuff;
         public GameObject FrostDebuffPrefab => vfxFrostDebuff;
         public GameObject HitSparkPrefab => vfxHitSpark;
+        public Texture2D TexSoftGlow => texSoftGlow;
+        public Texture2D TexSparkStreak => texSparkStreak;
+        public Texture2D TexMagicRing => texMagicRing;
+        public Texture2D TexSmokePuff => texSmokePuff;
+        public Mesh MeshCrystalSpire => meshCrystalSpire;
 
         private void Awake()
         {

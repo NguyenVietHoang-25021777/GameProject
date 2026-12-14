@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
@@ -13,8 +14,9 @@ using GameProject.Stats;
 namespace GameProject.UI
 {
     /// <summary>
-    /// Controls the UI Toolkit Skill Creator modal (toggled with K).
-    /// Locks camera & player input while open and saves new CustomSkillData directly to MovementComboDetector.
+    /// Controls the multi-elemental UI Toolkit Skill Creator modal (toggled with K).
+    /// Lets players choose from 7 Elements, 7 Skill Forms, and 3-4 Movement Steps with live stat preview,
+    /// while locking camera/movement and preserving all modal/Esc/PauseMenu safety.
     /// </summary>
     [RequireComponent(typeof(UIDocument))]
     public class SkillCreatorController : MonoBehaviour
@@ -32,28 +34,23 @@ namespace GameProject.UI
 
         private const int MinSteps = 3;
         private const int MaxSteps = 4;
-        private const int MaxEffects = 2;
 
         private UIDocument _uiDocument;
         private VisualElement _boundRoot;
         private VisualElement _overlay;
         private TextField _nameInput;
         private Label _stepPreviewLabel;
-        private Label _costPreviewLabel;
+        private Label _statsPreviewLabel;
+        private Label _elementTraitLabel;
+        private Label _formDescLabel;
         private Label _statusMessage;
         private ScrollView _equippedList;
-
-        private Toggle _toggleLunge;
-        private Toggle _toggleShockwave;
-        private Toggle _toggleLeap;
-        private Toggle _toggleHeal;
-        private Toggle _toggleFlame;
-        private Toggle _toggleFrost;
 
         private Button _btnClose;
         private Button _btnUndoStep;
         private Button _btnClearSteps;
         private Button _btnSaveSkill;
+
         private Button _btnForward;
         private Button _btnBackward;
         private Button _btnLeft;
@@ -61,18 +58,26 @@ namespace GameProject.UI
         private Button _btnJump;
         private Button _btnDash;
 
+        private readonly Dictionary<ElementType, Button> _elementButtons = new Dictionary<ElementType, Button>();
+        private readonly Dictionary<ElementType, Action> _elementHandlers = new Dictionary<ElementType, Action>();
+        private readonly Dictionary<SkillFormType, Button> _formButtons = new Dictionary<SkillFormType, Button>();
+        private readonly Dictionary<SkillFormType, Action> _formHandlers = new Dictionary<SkillFormType, Action>();
+
         private InputAction _toggleMenuAction;
         private InputAction _escapeCloseAction;
 
         private readonly List<MoveStep> _draftSteps = new List<MoveStep>();
+        private ElementType _selectedElement = ElementType.Fire;
+        private SkillFormType _selectedForm = SkillFormType.DashStrike;
         private bool _isOpen;
-        private bool _suppressToggleCallback;
         private bool _isComboSubscribed;
 
         public bool IsOpen => _isOpen;
         public bool ExternalLock { get; set; }
         public int LastClosedFrame { get; private set; } = -1;
         public VisualElement Root => _uiDocument != null ? _uiDocument.rootVisualElement : null;
+        public ElementType SelectedElement => _selectedElement;
+        public SkillFormType SelectedForm => _selectedForm;
 
         private void Awake()
         {
@@ -99,7 +104,6 @@ namespace GameProject.UI
             }
 
             SubscribeComboDetector();
-            RefreshEffectUnlockStates();
             HideOverlayOnly();
         }
 
@@ -112,7 +116,6 @@ namespace GameProject.UI
             }
 
             SubscribeComboDetector();
-            RefreshEffectUnlockStates();
             if (comboDetector != null)
             {
                 RefreshEquippedList(comboDetector.EquippedSkills);
@@ -185,10 +188,10 @@ namespace GameProject.UI
                     SubscribeComboDetector();
                     comboDetector.InputLocked = true;
                     comboDetector.ClearBuffer();
-                    RefreshEffectUnlockStates();
                     RefreshEquippedList(comboDetector.EquippedSkills);
                 }
 
+                RefreshSelectionVisuals();
                 UnityEngine.Cursor.lockState = CursorLockMode.None;
                 UnityEngine.Cursor.visible = true;
                 return;
@@ -203,9 +206,90 @@ namespace GameProject.UI
             CloseInternal(restoreCursor: true);
         }
 
-        public void ToggleOpen()
+        public void ToggleOpen() => SetOpen(!_isOpen);
+
+        public void SelectElement(ElementType element)
         {
-            SetOpen(!_isOpen);
+            _selectedElement = element;
+            RefreshSelectionVisuals();
+            UpdateStatsPreview();
+        }
+
+        public void SelectForm(SkillFormType form)
+        {
+            _selectedForm = form;
+            RefreshSelectionVisuals();
+            UpdateStatsPreview();
+        }
+
+        public void AddStep(MoveStep step)
+        {
+            if (_draftSteps.Count >= MaxSteps)
+            {
+                SetStatus("Tối đa 4 bước cho mỗi chiêu thức. Bấm 'Xóa 1' để chỉnh sửa.", isError: true);
+                return;
+            }
+
+            _draftSteps.Add(step);
+            UpdateStepPreview();
+            SetStatus($"Đã thêm bước {SkillLabelUtility.GetStepDisplayName(step)} ({_draftSteps.Count}/{MaxSteps}).", isError: false);
+        }
+
+        public bool TrySaveSkill(string overrideName = null)
+        {
+            string skillName = !string.IsNullOrWhiteSpace(overrideName)
+                ? overrideName.Trim()
+                : (_nameInput != null && _nameInput.value != null ? _nameInput.value.Trim() : string.Empty);
+
+            if (string.IsNullOrWhiteSpace(skillName))
+            {
+                SetStatus("Vui lòng nhập tên chiêu thức!", isError: true);
+                return false;
+            }
+
+            if (_draftSteps.Count < MinSteps || _draftSteps.Count > MaxSteps)
+            {
+                SetStatus($"Cần chọn từ {MinSteps} đến {MaxSteps} bước di chuyển (hiện có {_draftSteps.Count}).", isError: true);
+                return false;
+            }
+
+            ResolveReferences();
+            if (comboDetector == null)
+            {
+                SetStatus("Không tìm thấy MovementComboDetector trên Player!", isError: true);
+                return false;
+            }
+
+            CustomSkillData newSkill = new CustomSkillData(
+                skillName,
+                _draftSteps,
+                _selectedElement,
+                _selectedForm);
+
+            bool wasSubscribed = _isComboSubscribed;
+            SubscribeComboDetector();
+            comboDetector.AddOrUpdateSkill(newSkill);
+            if (!wasSubscribed && !_isComboSubscribed)
+            {
+                RefreshEquippedList(comboDetector.EquippedSkills);
+            }
+
+            SetStatus(
+                $"Đã lưu '{newSkill.skillName}' ({newSkill.FormatComboString()} — {newSkill.FormatEffectsString()})! Nhấn K để đóng và thử ngay.",
+                isError: false,
+                isSuccess: true);
+
+            _draftSteps.Clear();
+            UpdateStepPreview();
+            return true;
+        }
+
+        /// <summary>
+        /// Kept for backward compatibility with older external references.
+        /// </summary>
+        public void RefreshEffectUnlockStates()
+        {
+            UpdateStatsPreview();
         }
 
         private void HideOverlayOnly()
@@ -228,10 +312,7 @@ namespace GameProject.UI
                 _overlay.AddToClassList("creator-overlay--hidden");
             }
 
-            if (IsBlockedByOtherModal())
-            {
-                return;
-            }
+            if (IsBlockedByOtherModal()) return;
 
             if (playerController != null) playerController.InputLocked = false;
             if (meleeAttack != null) meleeAttack.InputLocked = false;
@@ -257,13 +338,9 @@ namespace GameProject.UI
 
         private void SubscribeComboDetector()
         {
-            if (comboDetector == null || _isComboSubscribed)
-            {
-                return;
-            }
+            if (comboDetector == null || _isComboSubscribed) return;
 
             comboDetector.OnSkillsListChanged += RefreshEquippedList;
-            comboDetector.OnUnlockedEffectsChanged += HandleUnlockedEffectsChanged;
             _isComboSubscribed = true;
         }
 
@@ -272,7 +349,6 @@ namespace GameProject.UI
             if (comboDetector != null && _isComboSubscribed)
             {
                 comboDetector.OnSkillsListChanged -= RefreshEquippedList;
-                comboDetector.OnUnlockedEffectsChanged -= HandleUnlockedEffectsChanged;
             }
 
             _isComboSubscribed = false;
@@ -286,60 +362,23 @@ namespace GameProject.UI
                 comboDetector = FindAnyObjectByType<MovementComboDetector>();
             }
 
-            if (playerController == null)
-            {
-                playerController = FindAnyObjectByType<ThirdPersonPlayerController>();
-            }
-
-            if (cameraController == null)
-            {
-                cameraController = FindAnyObjectByType<ThirdPersonCameraController>();
-            }
-
-            if (meleeAttack == null)
-            {
-                meleeAttack = FindAnyObjectByType<PlayerMeleeAttack>();
-            }
-
-            if (playerInteractor == null)
-            {
-                playerInteractor = FindAnyObjectByType<PlayerInteractor>();
-            }
-
-            if (playerStats == null)
-            {
-                playerStats = FindAnyObjectByType<PlayerStats>();
-            }
-
-            if (pauseMenu == null)
-            {
-                pauseMenu = FindAnyObjectByType<PauseMenuController>();
-            }
-
-            if (dialogueUi == null)
-            {
-                dialogueUi = FindAnyObjectByType<DialogueUiController>();
-            }
-
-            if (gameOver == null)
-            {
-                gameOver = FindAnyObjectByType<GameOverController>();
-            }
+            if (playerController == null) playerController = FindAnyObjectByType<ThirdPersonPlayerController>();
+            if (cameraController == null) cameraController = FindAnyObjectByType<ThirdPersonCameraController>();
+            if (meleeAttack == null) meleeAttack = FindAnyObjectByType<PlayerMeleeAttack>();
+            if (playerInteractor == null) playerInteractor = FindAnyObjectByType<PlayerInteractor>();
+            if (playerStats == null) playerStats = FindAnyObjectByType<PlayerStats>();
+            if (pauseMenu == null) pauseMenu = FindAnyObjectByType<PauseMenuController>();
+            if (dialogueUi == null) dialogueUi = FindAnyObjectByType<DialogueUiController>();
+            if (gameOver == null) gameOver = FindAnyObjectByType<GameOverController>();
         }
 
         private void OnToggleKeyPressed(InputAction.CallbackContext ctx)
         {
             ResolveReferences();
-            if (ExternalLock || IsBlockedByOtherModal())
-            {
-                return;
-            }
+            if (ExternalLock || IsBlockedByOtherModal()) return;
 
-            // Do not close the modal when the user is typing 'k' inside the skill name TextField
-            if (_isOpen && IsTextFieldFocused())
-            {
-                return;
-            }
+            // Do not close the modal while typing 'k' inside the skill name TextField
+            if (_isOpen && IsTextFieldFocused()) return;
 
             ToggleOpen();
         }
@@ -365,10 +404,7 @@ namespace GameProject.UI
             UnbindUiElements();
 
             VisualElement root = Root;
-            if (root == null)
-            {
-                return;
-            }
+            if (root == null) return;
 
             _boundRoot = root;
             root.pickingMode = PickingMode.Ignore;
@@ -376,16 +412,11 @@ namespace GameProject.UI
             _overlay = root.Q<VisualElement>("creator-overlay");
             _nameInput = root.Q<TextField>("skill-name-input");
             _stepPreviewLabel = root.Q<Label>("step-preview-label");
-            _costPreviewLabel = root.Q<Label>("cost-preview-label");
+            _statsPreviewLabel = root.Q<Label>("stats-preview-label");
+            _elementTraitLabel = root.Q<Label>("element-trait-label");
+            _formDescLabel = root.Q<Label>("form-desc-label");
             _statusMessage = root.Q<Label>("status-message");
             _equippedList = root.Q<ScrollView>("equipped-list");
-
-            _toggleLunge = root.Q<Toggle>("toggle-lunge");
-            _toggleShockwave = root.Q<Toggle>("toggle-shockwave");
-            _toggleLeap = root.Q<Toggle>("toggle-leap");
-            _toggleHeal = root.Q<Toggle>("toggle-heal");
-            _toggleFlame = root.Q<Toggle>("toggle-flame");
-            _toggleFrost = root.Q<Toggle>("toggle-frost");
 
             _btnClose = root.Q<Button>("btn-close");
             _btnUndoStep = root.Q<Button>("btn-undo-step");
@@ -411,16 +442,45 @@ namespace GameProject.UI
             if (_btnJump != null) _btnJump.clicked += OnAddJump;
             if (_btnDash != null) _btnDash.clicked += OnAddDash;
 
-            RegisterEffectToggle(_toggleLunge);
-            RegisterEffectToggle(_toggleShockwave);
-            RegisterEffectToggle(_toggleLeap);
-            RegisterEffectToggle(_toggleHeal);
-            RegisterEffectToggle(_toggleFlame);
-            RegisterEffectToggle(_toggleFrost);
+            BindElementButton(root, ElementType.Fire, "btn-elem-fire");
+            BindElementButton(root, ElementType.Frost, "btn-elem-frost");
+            BindElementButton(root, ElementType.Lightning, "btn-elem-lightning");
+            BindElementButton(root, ElementType.Wind, "btn-elem-wind");
+            BindElementButton(root, ElementType.Earth, "btn-elem-earth");
+            BindElementButton(root, ElementType.Light, "btn-elem-light");
+            BindElementButton(root, ElementType.Void, "btn-elem-void");
 
-            RefreshEffectUnlockStates();
+            BindFormButton(root, SkillFormType.DashStrike, "btn-form-dash");
+            BindFormButton(root, SkillFormType.NovaBurst, "btn-form-nova");
+            BindFormButton(root, SkillFormType.ProjectileVolley, "btn-form-volley");
+            BindFormButton(root, SkillFormType.MeteorSlam, "btn-form-meteor");
+            BindFormButton(root, SkillFormType.VortexZone, "btn-form-vortex");
+            BindFormButton(root, SkillFormType.BeamSlash, "btn-form-beam");
+            BindFormButton(root, SkillFormType.AuraShield, "btn-form-aura");
+
+            RefreshSelectionVisuals();
             UpdateStepPreview();
-            UpdateCostPreview();
+            UpdateStatsPreview();
+        }
+
+        private void BindElementButton(VisualElement root, ElementType element, string buttonName)
+        {
+            Button btn = root.Q<Button>(buttonName);
+            if (btn == null) return;
+            Action handler = () => SelectElement(element);
+            btn.clicked += handler;
+            _elementButtons[element] = btn;
+            _elementHandlers[element] = handler;
+        }
+
+        private void BindFormButton(VisualElement root, SkillFormType form, string buttonName)
+        {
+            Button btn = root.Q<Button>(buttonName);
+            if (btn == null) return;
+            Action handler = () => SelectForm(form);
+            btn.clicked += handler;
+            _formButtons[form] = btn;
+            _formHandlers[form] = handler;
         }
 
         private void UnbindUiElements()
@@ -437,31 +497,28 @@ namespace GameProject.UI
             if (_btnJump != null) _btnJump.clicked -= OnAddJump;
             if (_btnDash != null) _btnDash.clicked -= OnAddDash;
 
-            UnregisterEffectToggle(_toggleLunge);
-            UnregisterEffectToggle(_toggleShockwave);
-            UnregisterEffectToggle(_toggleLeap);
-            UnregisterEffectToggle(_toggleHeal);
-            UnregisterEffectToggle(_toggleFlame);
-            UnregisterEffectToggle(_toggleFrost);
+            foreach (KeyValuePair<ElementType, Button> kv in _elementButtons)
+            {
+                if (kv.Value != null && _elementHandlers.TryGetValue(kv.Key, out Action h))
+                {
+                    kv.Value.clicked -= h;
+                }
+            }
+            _elementButtons.Clear();
+            _elementHandlers.Clear();
+
+            foreach (KeyValuePair<SkillFormType, Button> kv in _formButtons)
+            {
+                if (kv.Value != null && _formHandlers.TryGetValue(kv.Key, out Action h))
+                {
+                    kv.Value.clicked -= h;
+                }
+            }
+            _formButtons.Clear();
+            _formHandlers.Clear();
 
             _boundRoot = null;
             _overlay = null;
-        }
-
-        private void RegisterEffectToggle(Toggle toggle)
-        {
-            if (toggle != null)
-            {
-                toggle.RegisterValueChangedCallback(OnEffectToggleChanged);
-            }
-        }
-
-        private void UnregisterEffectToggle(Toggle toggle)
-        {
-            if (toggle != null)
-            {
-                toggle.UnregisterValueChangedCallback(OnEffectToggleChanged);
-            }
         }
 
         private void OnCloseClicked() => SetOpen(false);
@@ -471,19 +528,7 @@ namespace GameProject.UI
         private void OnAddRight() => AddStep(MoveStep.Right);
         private void OnAddJump() => AddStep(MoveStep.Jump);
         private void OnAddDash() => AddStep(MoveStep.Dash);
-
-        private void AddStep(MoveStep step)
-        {
-            if (_draftSteps.Count >= MaxSteps)
-            {
-                SetStatus("Tối đa 4 bước cho mỗi chiêu thức. Bấm 'Xóa 1 bước' để chỉnh sửa.", isError: true);
-                return;
-            }
-
-            _draftSteps.Add(step);
-            UpdateStepPreview();
-            SetStatus($"Đã thêm bước {SkillLabelUtility.GetStepDisplayName(step)} ({_draftSteps.Count}/{MaxSteps}).", isError: false);
-        }
+        private void OnSaveSkillClicked() => TrySaveSkill();
 
         private void OnUndoStepClicked()
         {
@@ -500,169 +545,36 @@ namespace GameProject.UI
             UpdateStepPreview();
         }
 
-        private void OnEffectToggleChanged(ChangeEvent<bool> evt)
+        private void RefreshSelectionVisuals()
         {
-            if (_suppressToggleCallback)
+            foreach (KeyValuePair<ElementType, Button> kv in _elementButtons)
             {
-                return;
+                kv.Value?.EnableInClassList("btn-element--selected", kv.Key == _selectedElement);
             }
 
-            List<SkillEffectType> selected = CollectSelectedEffects();
-            Toggle changedToggle = evt.currentTarget as Toggle ?? evt.target as Toggle;
-            if (evt.newValue && selected.Count > MaxEffects && changedToggle != null)
+            foreach (KeyValuePair<SkillFormType, Button> kv in _formButtons)
             {
-                _suppressToggleCallback = true;
-                changedToggle.SetValueWithoutNotify(false);
-                _suppressToggleCallback = false;
-                SetStatus("Chỉ chọn tối đa 2 hiệu ứng cho mỗi chiêu thức.", isError: true);
-                return;
+                kv.Value?.EnableInClassList("btn-form--selected", kv.Key == _selectedForm);
             }
 
-            UpdateCostPreview();
-        }
-
-        private void OnSaveSkillClicked()
-        {
-            string skillName = _nameInput != null && _nameInput.value != null
-                ? _nameInput.value.Trim()
-                : string.Empty;
-            if (string.IsNullOrWhiteSpace(skillName))
+            if (_elementTraitLabel != null)
             {
-                SetStatus("Vui lòng nhập tên chiêu thức!", isError: true);
-                return;
+                _elementTraitLabel.text = $"{SkillLabelUtility.GetElementDisplayName(_selectedElement)}: {SkillLabelUtility.GetElementShortTrait(_selectedElement)}";
             }
 
-            if (_draftSteps.Count < MinSteps || _draftSteps.Count > MaxSteps)
+            if (_formDescLabel != null)
             {
-                SetStatus($"Cần chọn từ {MinSteps} đến {MaxSteps} bước di chuyển (hiện có {_draftSteps.Count}).", isError: true);
-                return;
-            }
-
-            List<SkillEffectType> effects = CollectSelectedEffects();
-            if (effects.Count < 1 || effects.Count > MaxEffects)
-            {
-                SetStatus($"Vui lòng chọn 1 đến {MaxEffects} hiệu ứng kết hợp!", isError: true);
-                return;
-            }
-
-            ResolveReferences();
-            if (comboDetector == null)
-            {
-                SetStatus("Không tìm thấy MovementComboDetector trên Player!", isError: true);
-                return;
-            }
-
-            float staminaCost = effects.Count == 1 ? 25f : 35f;
-            float cooldown = effects.Count == 1 ? 2.5f : 3.5f;
-
-            CustomSkillData newSkill = new CustomSkillData(
-                skillName,
-                _draftSteps,
-                effects,
-                staminaCost,
-                cooldown);
-
-            bool wasSubscribed = _isComboSubscribed;
-            SubscribeComboDetector();
-            comboDetector.AddOrUpdateSkill(newSkill);
-            if (!wasSubscribed && !_isComboSubscribed)
-            {
-                RefreshEquippedList(comboDetector.EquippedSkills);
-            }
-
-            SetStatus(
-                $"Đã lưu '{newSkill.skillName}' ({newSkill.FormatComboString()})! Nhấn K để đóng và thử ngay.",
-                isError: false,
-                isSuccess: true);
-
-            _draftSteps.Clear();
-            UpdateStepPreview();
-        }
-
-        private List<SkillEffectType> CollectSelectedEffects()
-        {
-            List<SkillEffectType> list = new List<SkillEffectType>();
-            if (_toggleLunge != null && _toggleLunge.value && IsUnlocked(SkillEffectType.ForwardLunge)) list.Add(SkillEffectType.ForwardLunge);
-            if (_toggleShockwave != null && _toggleShockwave.value && IsUnlocked(SkillEffectType.AreaShockwave)) list.Add(SkillEffectType.AreaShockwave);
-            if (_toggleLeap != null && _toggleLeap.value && IsUnlocked(SkillEffectType.HighLeap)) list.Add(SkillEffectType.HighLeap);
-            if (_toggleHeal != null && _toggleHeal.value && IsUnlocked(SkillEffectType.HealBurst)) list.Add(SkillEffectType.HealBurst);
-            if (_toggleFlame != null && _toggleFlame.value && IsUnlocked(SkillEffectType.FlameNova)) list.Add(SkillEffectType.FlameNova);
-            if (_toggleFrost != null && _toggleFrost.value && IsUnlocked(SkillEffectType.FrostSlow)) list.Add(SkillEffectType.FrostSlow);
-            return list;
-        }
-
-        private bool IsUnlocked(SkillEffectType effect)
-        {
-            if (comboDetector != null)
-            {
-                return comboDetector.IsEffectUnlocked(effect);
-            }
-
-            return effect != SkillEffectType.FlameNova && effect != SkillEffectType.FrostSlow;
-        }
-
-        private void HandleUnlockedEffectsChanged(IReadOnlyList<SkillEffectType> unlocked)
-        {
-            RefreshEffectUnlockStates();
-        }
-
-        public void RefreshEffectUnlockStates()
-        {
-            bool flameUnlocked = comboDetector != null && comboDetector.IsEffectUnlocked(SkillEffectType.FlameNova);
-            bool frostUnlocked = comboDetector != null && comboDetector.IsEffectUnlocked(SkillEffectType.FrostSlow);
-
-            ConfigureUnlockableToggle(
-                _toggleFlame,
-                flameUnlocked,
-                "Hỏa Bộc (FlameNova — Nổ lửa + Thiêu đốt 3s)",
-                "FlameNova — Nhặt Mảnh Kỹ Năng từ quái để mở khóa",
-                "effect-toggle--flame");
-
-            ConfigureUnlockableToggle(
-                _toggleFrost,
-                frostUnlocked,
-                "Băng Giá (FrostSlow — Vòng băng + Làm chậm 50% trong 3s)",
-                "FrostSlow — Nhặt Mảnh Kỹ Năng từ quái để mở khóa",
-                "effect-toggle--frost");
-
-            UpdateCostPreview();
-        }
-
-        private void ConfigureUnlockableToggle(
-            Toggle toggle,
-            bool unlocked,
-            string unlockedLabel,
-            string lockedLabel,
-            string unlockedStyleClass)
-        {
-            if (toggle == null)
-            {
-                return;
-            }
-
-            toggle.SetEnabled(unlocked);
-            toggle.label = unlocked ? unlockedLabel : lockedLabel;
-            toggle.EnableInClassList("effect-toggle--locked", !unlocked);
-            toggle.EnableInClassList(unlockedStyleClass, unlocked);
-
-            if (!unlocked && toggle.value)
-            {
-                _suppressToggleCallback = true;
-                toggle.value = false;
-                _suppressToggleCallback = false;
+                _formDescLabel.text = $"{SkillLabelUtility.GetFormDisplayName(_selectedForm)}: {SkillLabelUtility.GetFormDescription(_selectedForm)}";
             }
         }
 
         private void UpdateStepPreview()
         {
-            if (_stepPreviewLabel == null)
-            {
-                return;
-            }
+            if (_stepPreviewLabel == null) return;
 
             if (_draftSteps.Count == 0)
             {
-                _stepPreviewLabel.text = "Chưa chọn bước nào (chọn 3–4 bước bên dưới)";
+                _stepPreviewLabel.text = "Chưa chọn bước nào (chọn 3–4 bước)";
                 return;
             }
 
@@ -678,40 +590,34 @@ namespace GameProject.UI
             _stepPreviewLabel.text = sb.ToString();
         }
 
-        private void UpdateCostPreview()
+        private void UpdateStatsPreview()
         {
-            if (_costPreviewLabel == null)
-            {
-                return;
-            }
+            if (_statsPreviewLabel == null) return;
 
-            int count = CollectSelectedEffects().Count;
-            float stamina = count <= 1 ? 25f : 35f;
-            float cd = count <= 1 ? 2.5f : 3.5f;
-            _costPreviewLabel.text = $"Stamina: {stamina:0}  |  Hồi chiêu: {cd:0.1}s";
+            CustomSkillData.ComputeStats(_selectedElement, _selectedForm, out float dmg, out float stamina, out float cd, out float range);
+            string dmgSuffix = _selectedForm == SkillFormType.VortexZone ? "/0.5s" : (_selectedForm == SkillFormType.ProjectileVolley ? "×3" : "");
+            _statsPreviewLabel.text = $"Sát thương: {dmg:0}{dmgSuffix}  •  Stamina: {stamina:0}  •  Hồi chiêu: {cd:0.1}s  •  Tầm: {range:0.1}m";
         }
 
         private void RefreshEquippedList(IReadOnlyList<CustomSkillData> skills)
         {
-            if (_equippedList == null)
-            {
-                return;
-            }
+            if (_equippedList == null) return;
 
             _equippedList.Clear();
-
-            if (skills == null)
-            {
-                return;
-            }
+            if (skills == null) return;
 
             for (int i = 0; i < skills.Count; i++)
             {
                 CustomSkillData skill = skills[i];
                 if (skill == null) continue;
+                skill.MigrateLegacyIfNeeded();
 
                 VisualElement card = new VisualElement();
                 card.AddToClassList("equipped-card");
+                card.style.borderLeftColor = SkillLabelUtility.GetElementColor(skill.element);
+
+                VisualElement header = new VisualElement();
+                header.AddToClassList("equipped-card-header");
 
                 Label nameLabel = new Label(skill.skillName ?? string.Empty);
                 nameLabel.AddToClassList("equipped-card-name");
@@ -719,11 +625,13 @@ namespace GameProject.UI
                 Label comboLabel = new Label(skill.FormatComboString());
                 comboLabel.AddToClassList("equipped-card-combo");
 
-                Label metaLabel = new Label($"{skill.FormatEffectsString()}  •  ST {skill.staminaCost:0}  •  CD {skill.cooldown:0.1}s");
+                header.Add(nameLabel);
+                header.Add(comboLabel);
+
+                Label metaLabel = new Label($"{skill.FormatEffectsString()}  •  DMG {skill.baseDamage:0}  •  ST {skill.staminaCost:0}  •  CD {skill.cooldown:0.1}s");
                 metaLabel.AddToClassList("equipped-card-meta");
 
-                card.Add(nameLabel);
-                card.Add(comboLabel);
+                card.Add(header);
                 card.Add(metaLabel);
                 _equippedList.Add(card);
             }
@@ -731,10 +639,7 @@ namespace GameProject.UI
 
         private void SetStatus(string message, bool isError, bool isSuccess = false)
         {
-            if (_statusMessage == null)
-            {
-                return;
-            }
+            if (_statusMessage == null) return;
 
             _statusMessage.text = message;
             _statusMessage.EnableInClassList("status-message--error", isError);

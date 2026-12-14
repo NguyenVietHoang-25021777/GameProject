@@ -26,6 +26,8 @@ namespace GameProject.Stats
 
         private float _currentHealth;
         private float _currentStamina;
+        private float _currentShield;
+        private float _shieldTimer;
         private float _regenDelayTimer;
         private bool _isSprinting;
         private bool _isExhausted;
@@ -35,6 +37,8 @@ namespace GameProject.Stats
         public float CurrentHealth => _currentHealth;
         public float MaxHealth => maxHealth;
         public float HealthNormalized => maxHealth > 0f ? _currentHealth / maxHealth : 0f;
+        public float CurrentShield => _currentShield;
+        public bool HasShield => _currentShield > 0.01f && _shieldTimer > 0f;
 
         public float CurrentStamina => _currentStamina;
         public float MaxStamina => maxStamina;
@@ -65,6 +69,35 @@ namespace GameProject.Stats
         private void Update()
         {
             UpdateStamina(Time.deltaTime);
+            if (_shieldTimer > 0f)
+            {
+                _shieldTimer -= Time.deltaTime;
+                if (_shieldTimer <= 0f)
+                {
+                    _shieldTimer = 0f;
+                    _currentShield = 0f;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Grants a temporary damage-absorbing shield (e.g. Earth AuraShield).
+        /// </summary>
+        public void AddShield(float amount, float duration)
+        {
+            if (!IsAlive || amount <= 0f || duration <= 0f)
+            {
+                return;
+            }
+
+            _currentShield = Mathf.Max(_currentShield, amount);
+            _shieldTimer = Mathf.Max(_shieldTimer, duration);
+        }
+
+        public void ClearShield()
+        {
+            _currentShield = 0f;
+            _shieldTimer = 0f;
         }
 
         /// <summary>
@@ -93,8 +126,24 @@ namespace GameProject.Stats
                 return;
             }
 
+            float remainingDamage = amount;
+            if (_currentShield > 0.01f && _shieldTimer > 0f)
+            {
+                float absorbed = Mathf.Min(_currentShield, remainingDamage);
+                _currentShield -= absorbed;
+                remainingDamage -= absorbed;
+                if (_currentShield <= 0.01f)
+                {
+                    _currentShield = 0f;
+                    _shieldTimer = 0f;
+                }
+            }
+
             float previous = _currentHealth;
-            _currentHealth = Mathf.Max(0f, _currentHealth - amount);
+            if (remainingDamage > 0f)
+            {
+                _currentHealth = Mathf.Max(0f, _currentHealth - remainingDamage);
+            }
 
             if (knockbackForce.sqrMagnitude > 0.01f && _playerController != null)
             {

@@ -7,6 +7,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using GameProject.Combat;
 using GameProject.Enemies;
 using GameProject.Feedback;
 using GameProject.Skills;
@@ -870,6 +871,7 @@ namespace GameProject.EditorTools
                 {
                     SerializedObject cso = new SerializedObject(combo);
                     SetObjProp(cso, "skillVfx", vfxCtrl);
+                    ClearLegacyEquippedSkillsIfNeeded(cso);
                     cso.ApplyModifiedPropertiesWithoutUndo();
                 }
 
@@ -883,28 +885,41 @@ namespace GameProject.EditorTools
 
         private static void WireEnemyPrefab(Dictionary<string, GameObject> prefabs)
         {
-            if (AssetDatabase.LoadAssetAtPath<GameObject>(EnemyPrefabPath) == null)
+            string[] guids = AssetDatabase.FindAssets("t:Prefab", new[] { "Assets/_Project/Prefabs" });
+            for (int i = 0; i < guids.Length; i++)
             {
-                return;
-            }
+                string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+                if (string.IsNullOrEmpty(path)) continue;
 
-            GameObject root = PrefabUtility.LoadPrefabContents(EnemyPrefabPath);
-            try
-            {
-                EnemyController enemy = root.GetComponent<EnemyController>();
-                if (enemy != null)
+                GameObject asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (asset == null || asset.GetComponent<EnemyController>() == null) continue;
+
+                GameObject root = PrefabUtility.LoadPrefabContents(path);
+                try
                 {
-                    SerializedObject eso = new SerializedObject(enemy);
-                    SetObjProp(eso, "burnDebuffPrefab", prefabs["BurnDebuff"]);
-                    SetObjProp(eso, "frostDebuffPrefab", prefabs["FrostDebuff"]);
-                    eso.ApplyModifiedPropertiesWithoutUndo();
-                }
+                    EnemyController enemy = root.GetComponent<EnemyController>();
+                    if (enemy != null)
+                    {
+                        if (prefabs != null && prefabs.ContainsKey("BurnDebuff") && prefabs.ContainsKey("FrostDebuff"))
+                        {
+                            SerializedObject eso = new SerializedObject(enemy);
+                            SetObjProp(eso, "burnDebuffPrefab", prefabs["BurnDebuff"]);
+                            SetObjProp(eso, "frostDebuffPrefab", prefabs["FrostDebuff"]);
+                            eso.ApplyModifiedPropertiesWithoutUndo();
+                        }
 
-                PrefabUtility.SaveAsPrefabAsset(root, EnemyPrefabPath);
-            }
-            finally
-            {
-                PrefabUtility.UnloadPrefabContents(root);
+                        if (root.GetComponent<ElementalStatusHandler>() == null)
+                        {
+                            root.AddComponent<ElementalStatusHandler>();
+                        }
+                    }
+
+                    PrefabUtility.SaveAsPrefabAsset(root, path);
+                }
+                finally
+                {
+                    PrefabUtility.UnloadPrefabContents(root);
+                }
             }
         }
 
@@ -922,7 +937,19 @@ namespace GameProject.EditorTools
                 {
                     SerializedObject cso = new SerializedObject(combo);
                     SetObjProp(cso, "skillVfx", vfxCtrl);
+                    ClearLegacyEquippedSkillsIfNeeded(cso);
                     cso.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+
+            // Ensure every EnemyController in the active scene has ElementalStatusHandler
+            EnemyController[] enemies = UnityEngine.Object.FindObjectsByType<EnemyController>(FindObjectsInactive.Include);
+            for (int i = 0; i < enemies.Length; i++)
+            {
+                if (enemies[i] != null && enemies[i].GetComponent<ElementalStatusHandler>() == null)
+                {
+                    enemies[i].gameObject.AddComponent<ElementalStatusHandler>();
+                    EditorUtility.SetDirty(enemies[i].gameObject);
                 }
             }
 
@@ -935,12 +962,15 @@ namespace GameProject.EditorTools
 
             VfxFeedbackManager vfxMgr = feedbackGo.GetComponent<VfxFeedbackManager>();
             if (vfxMgr == null) vfxMgr = feedbackGo.AddComponent<VfxFeedbackManager>();
-            SerializedObject vso = new SerializedObject(vfxMgr);
-            SetObjProp(vso, "hitSparkPrefab", prefabs["HitSpark"]);
-            SetObjProp(vso, "shockwavePrefab", prefabs["AreaShockwave"]);
-            SetObjProp(vso, "lungeDashPrefab", prefabs["ForwardLunge"]);
-            SetObjProp(vso, "healPrefab", prefabs["HealBurst"]);
-            vso.ApplyModifiedPropertiesWithoutUndo();
+            if (prefabs != null && prefabs.ContainsKey("HitSpark"))
+            {
+                SerializedObject vso = new SerializedObject(vfxMgr);
+                SetObjProp(vso, "hitSparkPrefab", prefabs["HitSpark"]);
+                SetObjProp(vso, "shockwavePrefab", prefabs["AreaShockwave"]);
+                SetObjProp(vso, "lungeDashPrefab", prefabs["ForwardLunge"]);
+                SetObjProp(vso, "healPrefab", prefabs["HealBurst"]);
+                vso.ApplyModifiedPropertiesWithoutUndo();
+            }
 
             if (feedbackGo.GetComponent<HitStopManager>() == null)
             {
@@ -960,19 +990,74 @@ namespace GameProject.EditorTools
             EditorSceneManager.SaveOpenScenes();
         }
 
+        public static void WireMultiElementalAssets()
+        {
+            Dictionary<string, GameObject> prefabs = new Dictionary<string, GameObject>
+            {
+                ["ForwardLunge"] = AssetDatabase.LoadAssetAtPath<GameObject>($"{VfxPrefabDir}/VFX_ForwardLunge.prefab"),
+                ["AreaShockwave"] = AssetDatabase.LoadAssetAtPath<GameObject>($"{VfxPrefabDir}/VFX_AreaShockwave.prefab"),
+                ["HighLeap"] = AssetDatabase.LoadAssetAtPath<GameObject>($"{VfxPrefabDir}/VFX_HighLeap.prefab"),
+                ["HealBurst"] = AssetDatabase.LoadAssetAtPath<GameObject>($"{VfxPrefabDir}/VFX_HealBurst.prefab"),
+                ["FlameNova"] = AssetDatabase.LoadAssetAtPath<GameObject>($"{VfxPrefabDir}/VFX_FlameNova.prefab"),
+                ["FrostSlow"] = AssetDatabase.LoadAssetAtPath<GameObject>($"{VfxPrefabDir}/VFX_FrostSlow.prefab"),
+                ["BurnDebuff"] = AssetDatabase.LoadAssetAtPath<GameObject>($"{VfxPrefabDir}/VFX_BurnDebuff.prefab"),
+                ["FrostDebuff"] = AssetDatabase.LoadAssetAtPath<GameObject>($"{VfxPrefabDir}/VFX_FrostDebuff.prefab"),
+                ["HitSpark"] = AssetDatabase.LoadAssetAtPath<GameObject>($"{VfxPrefabDir}/VFX_HitSpark.prefab"),
+                ["MeleeSlashTrail"] = AssetDatabase.LoadAssetAtPath<GameObject>($"{VfxPrefabDir}/VFX_MeleeSlashTrail.prefab")
+            };
+
+            WirePlayerPrefab(prefabs);
+            WireEnemyPrefab(prefabs);
+            WireActiveScene(prefabs);
+            AssetDatabase.SaveAssets();
+        }
+
+        private static void ClearLegacyEquippedSkillsIfNeeded(SerializedObject comboSo)
+        {
+            SerializedProperty prop = comboSo.FindProperty("equippedSkills");
+            if (prop == null || !prop.isArray || prop.arraySize == 0) return;
+
+            bool hasLegacy = false;
+            for (int i = 0; i < prop.arraySize; i++)
+            {
+                SerializedProperty elem = prop.GetArrayElementAtIndex(i);
+                SerializedProperty isElem = elem.FindPropertyRelative("isElementalSkill");
+                if (isElem == null || !isElem.boolValue)
+                {
+                    hasLegacy = true;
+                    break;
+                }
+            }
+
+            if (hasLegacy)
+            {
+                prop.ClearArray();
+            }
+        }
+
         private static void AssignSkillVfxFields(SkillVFXController ctrl, Dictionary<string, GameObject> p)
         {
             SerializedObject so = new SerializedObject(ctrl);
-            SetObjProp(so, "vfxForwardLunge", p["ForwardLunge"]);
-            SetObjProp(so, "vfxAreaShockwave", p["AreaShockwave"]);
-            SetObjProp(so, "vfxHighLeap", p["HighLeap"]);
-            SetObjProp(so, "vfxHealBurst", p["HealBurst"]);
-            SetObjProp(so, "vfxFlameNova", p["FlameNova"]);
-            SetObjProp(so, "vfxFrostSlow", p["FrostSlow"]);
-            SetObjProp(so, "vfxHitSpark", p["HitSpark"]);
-            SetObjProp(so, "vfxBurnDebuff", p["BurnDebuff"]);
-            SetObjProp(so, "vfxFrostDebuff", p["FrostDebuff"]);
-            SetObjProp(so, "vfxMeleeSlashTrail", p["MeleeSlashTrail"]);
+            if (p != null)
+            {
+                if (p.TryGetValue("ForwardLunge", out GameObject g0) && g0 != null) SetObjProp(so, "vfxForwardLunge", g0);
+                if (p.TryGetValue("AreaShockwave", out GameObject g1) && g1 != null) SetObjProp(so, "vfxAreaShockwave", g1);
+                if (p.TryGetValue("HighLeap", out GameObject g2) && g2 != null) SetObjProp(so, "vfxHighLeap", g2);
+                if (p.TryGetValue("HealBurst", out GameObject g3) && g3 != null) SetObjProp(so, "vfxHealBurst", g3);
+                if (p.TryGetValue("FlameNova", out GameObject g4) && g4 != null) SetObjProp(so, "vfxFlameNova", g4);
+                if (p.TryGetValue("FrostSlow", out GameObject g5) && g5 != null) SetObjProp(so, "vfxFrostSlow", g5);
+                if (p.TryGetValue("HitSpark", out GameObject g6) && g6 != null) SetObjProp(so, "vfxHitSpark", g6);
+                if (p.TryGetValue("BurnDebuff", out GameObject g7) && g7 != null) SetObjProp(so, "vfxBurnDebuff", g7);
+                if (p.TryGetValue("FrostDebuff", out GameObject g8) && g8 != null) SetObjProp(so, "vfxFrostDebuff", g8);
+                if (p.TryGetValue("MeleeSlashTrail", out GameObject g9) && g9 != null) SetObjProp(so, "vfxMeleeSlashTrail", g9);
+            }
+
+            SetObjProp(so, "texSoftGlow", AssetDatabase.LoadAssetAtPath<Texture2D>($"{VfxTexDir}/Tex_VFX_SoftGlow.png"));
+            SetObjProp(so, "texSparkStreak", AssetDatabase.LoadAssetAtPath<Texture2D>($"{VfxTexDir}/Tex_VFX_SparkStreak.png"));
+            SetObjProp(so, "texMagicRing", AssetDatabase.LoadAssetAtPath<Texture2D>($"{VfxTexDir}/Tex_VFX_MagicRing.png"));
+            SetObjProp(so, "texSmokePuff", AssetDatabase.LoadAssetAtPath<Texture2D>($"{VfxTexDir}/Tex_VFX_SmokePuff.png"));
+            SetObjProp(so, "meshCrystalSpire", AssetDatabase.LoadAssetAtPath<Mesh>($"{VfxPrefabDir}/Mesh_IceCrystalSpire.asset"));
+
             so.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(ctrl);
         }

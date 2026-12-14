@@ -11,6 +11,7 @@ GameObject:
   - component: {fileID: 8668637838183318934}
   - component: {fileID: 342167248420235407}
   - component: {fileID: 4468126168068741808}
+  - component: {fileID: 57982329559568871}
   m_Layer: 0
   m_Name: Enemy_Dummy
   m_TagString: Untagged
@@ -106,6 +107,33 @@ MonoBehaviour:
   attackKnockbackToPlayer: 4
   gravity: -20
   knockbackDamping: 7
+--- !u!114 &57982329559568871
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 869165876924348411}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2cf8a2dc3944163448e82e2004e64afa, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::GameProject.Combat.ElementalStatusHandler
+  auraDuration: 5
+  fireBurnDuration: 4
+  fireBurnDps: 8
+  frostSlowDuration: 4
+  frostFreezeDuration: 1.5
+  earthStunDuration: 1.5
+  lightningChainRadius: 8
+  lightningMaxChains: 3
+  superconductDuration: 5
+  superconductDamageMult: 1.35
+  meltDamageMult: 1.8
+  overloadRadius: 5
+  overloadBonusDamage: 28
+  swirlRadius: 6
+  voidLifestealRatio: 0.2
 --- !u!1 &1289150807232068840
 GameObject:
   m_ObjectHideFlags: 0
