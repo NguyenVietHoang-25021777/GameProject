@@ -93,7 +93,16 @@ namespace GameProject.Combat
 
             _nextAttackTime = Time.time + attackCooldown;
             OnAttackPerformed?.Invoke();
-            SkillVisualEffect.SpawnMeleeSlash(transform);
+            SkillVFXController skillVfx = GetComponent<SkillVFXController>();
+            if (skillVfx == null) skillVfx = SkillVFXController.Resolve();
+            if (skillVfx != null)
+            {
+                skillVfx.SpawnMeleeSlash(transform);
+            }
+            else
+            {
+                SkillVisualEffect.SpawnMeleeSlash(transform);
+            }
 
             if (_audioFeedback == null)
             {

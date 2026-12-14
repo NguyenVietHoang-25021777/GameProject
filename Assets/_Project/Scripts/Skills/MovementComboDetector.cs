@@ -27,6 +27,7 @@ namespace GameProject.Skills
         [Header("References")]
         [SerializeField] private PlayerStats playerStats;
         [SerializeField] private ThirdPersonPlayerController playerController;
+        [SerializeField] private SkillVFXController skillVfx;
 
         [Header("Combo Settings")]
         [SerializeField] private float comboWindowSeconds = 1.5f;
@@ -74,6 +75,14 @@ namespace GameProject.Skills
         private readonly HashSet<IDamageable> _aoeHitTargets = new HashSet<IDamageable>();
         private float _activeLungeTimer;
         private bool _inputLocked;
+
+        // Combo synergy delayed climax tracking (end of ForwardLunge / landing of HighLeap)
+        private SkillEffectType? _pendingLungeClimaxEffect;
+        private float _pendingLungeClimaxTimer;
+        private bool _awaitingLeapLanding;
+        private bool _leapLeftGround;
+        private float _leapElapsed;
+        private SkillEffectType? _pendingLeapClimaxEffect;
 
         private VfxFeedbackManager _vfxManager;
         private AudioFeedbackManager _audioManager;
@@ -127,6 +136,11 @@ namespace GameProject.Skills
                 playerController = GetComponent<ThirdPersonPlayerController>();
             }
 
+            if (skillVfx == null)
+            {
+                skillVfx = GetComponent<SkillVFXController>();
+            }
+
             EnsureDefaultUnlockedEffects();
             EnsureDefaultSkills();
             InitializeStepActions();
@@ -166,6 +180,7 @@ namespace GameProject.Skills
 
             PruneExpiredSteps();
             TickActiveLungeHitbox();
+            TickSynergyClimax();
         }
 
         /// <summary>
@@ -555,35 +570,136 @@ namespace GameProject.Skills
             return _cameraShake;
         }
 
+        private SkillVFXController ResolveSkillVfx()
+        {
+            if (skillVfx == null) skillVfx = GetComponent<SkillVFXController>();
+            if (skillVfx == null) skillVfx = SkillVFXController.Resolve();
+            return skillVfx;
+        }
+
         private void ExecuteEffects(CustomSkillData skill)
         {
+            if (skill == null || skill.effects == null || skill.effects.Count == 0)
+            {
+                return;
+            }
+
+            bool hasLunge = skill.effects.Contains(SkillEffectType.ForwardLunge);
+            bool hasLeap = skill.effects.Contains(SkillEffectType.HighLeap);
+            Color? synergyColor = SkillVFXController.GetSynergyElementColor(skill.effects);
+
+            // Detect 2-effect Combo Synergy: pair movement (ForwardLunge or HighLeap) with an AoE climax detonation
+            SkillEffectType? deferredAoE = null;
+            if ((hasLunge || hasLeap) && skill.effects.Count >= 2)
+            {
+                for (int i = 0; i < skill.effects.Count; i++)
+                {
+                    SkillEffectType e = skill.effects[i];
+                    if (e == SkillEffectType.FlameNova || e == SkillEffectType.FrostSlow || e == SkillEffectType.AreaShockwave)
+                    {
+                        deferredAoE = e;
+                        break;
+                    }
+                }
+            }
+
             for (int i = 0; i < skill.effects.Count; i++)
             {
-                switch (skill.effects[i])
+                SkillEffectType effect = skill.effects[i];
+                if (deferredAoE.HasValue && effect == deferredAoE.Value)
+                {
+                    continue;
+                }
+
+                switch (effect)
                 {
                     case SkillEffectType.ForwardLunge:
-                        ExecuteForwardLunge();
+                        ExecuteForwardLunge(synergyColor);
+                        if (deferredAoE.HasValue && !hasLeap)
+                        {
+                            _pendingLungeClimaxEffect = deferredAoE.Value;
+                            _pendingLungeClimaxTimer = Mathf.Max(0.18f, lungeHitDuration);
+                        }
                         break;
                     case SkillEffectType.AreaShockwave:
-                        ExecuteAreaShockwave();
+                        ExecuteAreaShockwave(1f);
                         break;
                     case SkillEffectType.HighLeap:
-                        ExecuteHighLeap();
+                        ExecuteHighLeap(synergyColor, deferredAoE);
                         break;
                     case SkillEffectType.HealBurst:
                         ExecuteHealBurst();
                         break;
                     case SkillEffectType.FlameNova:
-                        ExecuteFlameNova();
+                        ExecuteFlameNova(1f);
                         break;
                     case SkillEffectType.FrostSlow:
-                        ExecuteFrostSlow();
+                        ExecuteFrostSlow(1f);
                         break;
                 }
             }
         }
 
-        private void ExecuteForwardLunge()
+        private void TickSynergyClimax()
+        {
+            if (_pendingLungeClimaxEffect.HasValue)
+            {
+                _pendingLungeClimaxTimer -= Time.deltaTime;
+                if (_pendingLungeClimaxTimer <= 0f)
+                {
+                    SkillEffectType climax = _pendingLungeClimaxEffect.Value;
+                    _pendingLungeClimaxEffect = null;
+                    TriggerSynergyClimaxEffect(climax, 1.22f);
+                }
+            }
+
+            if (_awaitingLeapLanding)
+            {
+                _leapElapsed += Time.deltaTime;
+                bool grounded = playerController != null && playerController.IsGrounded;
+                if (!grounded && _leapElapsed >= 0.06f)
+                {
+                    _leapLeftGround = true;
+                }
+
+                bool landed = (_leapLeftGround && grounded) || (_leapElapsed >= 0.45f && grounded) || _leapElapsed >= 2.2f;
+                if (landed)
+                {
+                    _awaitingLeapLanding = false;
+                    _leapLeftGround = false;
+                    SkillEffectType? leapClimax = _pendingLeapClimaxEffect;
+                    _pendingLeapClimaxEffect = null;
+
+                    if (leapClimax.HasValue)
+                    {
+                        TriggerSynergyClimaxEffect(leapClimax.Value, 1.28f);
+                    }
+                    else
+                    {
+                        ResolveSkillVfx()?.SpawnLeapLanding(transform.position, 0.82f);
+                        ResolveCameraShake()?.Shake(0.14f, 0.10f);
+                    }
+                }
+            }
+        }
+
+        private void TriggerSynergyClimaxEffect(SkillEffectType effect, float scaleMultiplier)
+        {
+            switch (effect)
+            {
+                case SkillEffectType.AreaShockwave:
+                    ExecuteAreaShockwave(scaleMultiplier);
+                    break;
+                case SkillEffectType.FlameNova:
+                    ExecuteFlameNova(scaleMultiplier);
+                    break;
+                case SkillEffectType.FrostSlow:
+                    ExecuteFrostSlow(scaleMultiplier);
+                    break;
+            }
+        }
+
+        private void ExecuteForwardLunge(Color? synergyHdrColor = null)
         {
             if (playerController != null)
             {
@@ -601,10 +717,19 @@ namespace GameProject.Skills
             _activeLungeTimer = lungeHitDuration;
             CheckLungeHits();
 
-            ResolveVfx()?.SpawnLungeDash(transform);
-            SkillVisualEffect.SpawnLungeBurst(transform);
+            SkillVFXController vfx = ResolveSkillVfx();
+            if (vfx != null)
+            {
+                vfx.SpawnForwardLunge(transform, synergyHdrColor);
+            }
+            else
+            {
+                ResolveVfx()?.SpawnLungeDash(transform);
+                SkillVisualEffect.SpawnLungeBurst(transform);
+            }
+
             ResolveAudio()?.PlayLungeDash();
-            ResolveCameraShake()?.Shake(0.12f, 0.07f);
+            ResolveCameraShake()?.Shake(0.13f, 0.08f);
         }
 
         private void TickActiveLungeHitbox()
@@ -654,16 +779,26 @@ namespace GameProject.Skills
             }
         }
 
-        private void ExecuteAreaShockwave()
+        private void ExecuteAreaShockwave(float vfxScale = 1f)
         {
             Vector3 origin = transform.position;
 
-            ResolveVfx()?.SpawnShockwave(origin);
-            SkillVisualEffect.SpawnShockwave(origin, shockwaveRadius);
+            SkillVFXController vfx = ResolveSkillVfx();
+            if (vfx != null)
+            {
+                vfx.SpawnAreaShockwave(origin, vfxScale);
+            }
+            else
+            {
+                ResolveVfx()?.SpawnShockwave(origin);
+                SkillVisualEffect.SpawnShockwave(origin, shockwaveRadius);
+            }
+
             ResolveAudio()?.PlayShockwave();
-            ResolveCameraShake()?.Shake(0.2f, 0.18f);
+            ResolveCameraShake()?.Shake(0.22f, 0.20f * Mathf.Max(1f, vfxScale * 0.9f));
 
             _shockwaveHitTargets.Clear();
+            int enemiesHit = 0;
             Collider[] hits = Physics.OverlapSphere(origin + Vector3.up * 0.5f, shockwaveRadius, ~0, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hits.Length; i++)
             {
@@ -682,6 +817,7 @@ namespace GameProject.Skills
 
                     Vector3 knockback = pushDir * shockwaveKnockback + Vector3.up * 3.0f;
                     damageable.TakeDamage(shockwaveDamage, knockback);
+                    enemiesHit++;
                 }
 
                 Rigidbody rb = hits[i].attachedRigidbody;
@@ -690,18 +826,37 @@ namespace GameProject.Skills
                     rb.AddExplosionForce(shockwaveForce, origin, shockwaveRadius, 0.4f, ForceMode.Impulse);
                 }
             }
+
+            if (enemiesHit > 0)
+            {
+                HitStopManager.Trigger(0.055f, 0.04f);
+            }
         }
 
-        private void ExecuteHighLeap()
+        private void ExecuteHighLeap(Color? synergyHdrColor = null, SkillEffectType? landingClimax = null)
         {
             if (playerController != null)
             {
                 playerController.ApplySkillImpulse(Vector3.zero, highLeapVelocity);
             }
 
-            SkillVisualEffect.SpawnHighLeapRing(transform.position);
+            _awaitingLeapLanding = true;
+            _leapLeftGround = false;
+            _leapElapsed = 0f;
+            _pendingLeapClimaxEffect = landingClimax;
+
+            SkillVFXController vfx = ResolveSkillVfx();
+            if (vfx != null)
+            {
+                vfx.SpawnHighLeapTakeoff(transform, synergyHdrColor);
+            }
+            else
+            {
+                SkillVisualEffect.SpawnHighLeapRing(transform.position);
+            }
+
             ResolveAudio()?.PlayHighLeap();
-            ResolveCameraShake()?.Shake(0.12f, 0.08f);
+            ResolveCameraShake()?.Shake(0.12f, 0.09f);
         }
 
         private void ExecuteHealBurst()
@@ -711,19 +866,38 @@ namespace GameProject.Skills
                 playerStats.Heal(healBurstAmount);
             }
 
-            ResolveVfx()?.SpawnHeal(transform);
-            SkillVisualEffect.SpawnHealBurst(transform);
+            SkillVFXController vfx = ResolveSkillVfx();
+            if (vfx != null)
+            {
+                vfx.SpawnHealBurst(transform);
+            }
+            else
+            {
+                ResolveVfx()?.SpawnHeal(transform);
+                SkillVisualEffect.SpawnHealBurst(transform);
+            }
+
             ResolveAudio()?.PlayHeal();
         }
 
-        private void ExecuteFlameNova()
+        private void ExecuteFlameNova(float vfxScale = 1f)
         {
             Vector3 origin = transform.position;
-            SkillVisualEffect.SpawnFlameNova(origin, flameNovaRadius);
+            SkillVFXController vfx = ResolveSkillVfx();
+            if (vfx != null)
+            {
+                vfx.SpawnFlameNova(origin, vfxScale);
+            }
+            else
+            {
+                SkillVisualEffect.SpawnFlameNova(origin, flameNovaRadius);
+            }
+
             ResolveAudio()?.PlayFlameNova();
-            ResolveCameraShake()?.Shake(0.18f, 0.14f);
+            ResolveCameraShake()?.Shake(0.20f, 0.17f * Mathf.Max(1f, vfxScale * 0.9f));
 
             _aoeHitTargets.Clear();
+            int enemiesHit = 0;
             Collider[] hits = Physics.OverlapSphere(origin + Vector3.up * 0.5f, flameNovaRadius, ~0, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hits.Length; i++)
             {
@@ -741,6 +915,7 @@ namespace GameProject.Skills
                     pushDir = pushDir.sqrMagnitude > 0.001f ? pushDir.normalized : transform.forward;
 
                     damageable.TakeDamage(flameNovaDamage, pushDir * 7.5f + Vector3.up * 2.0f);
+                    enemiesHit++;
 
                     EnemyController enemy = hitTransform.GetComponentInParent<EnemyController>();
                     if (enemy != null && enemy.IsAlive)
@@ -749,16 +924,31 @@ namespace GameProject.Skills
                     }
                 }
             }
+
+            if (enemiesHit > 0)
+            {
+                HitStopManager.Trigger(0.055f, 0.04f);
+            }
         }
 
-        private void ExecuteFrostSlow()
+        private void ExecuteFrostSlow(float vfxScale = 1f)
         {
             Vector3 origin = transform.position;
-            SkillVisualEffect.SpawnFrostSlow(origin, frostSlowRadius);
+            SkillVFXController vfx = ResolveSkillVfx();
+            if (vfx != null)
+            {
+                vfx.SpawnFrostSlow(origin, vfxScale);
+            }
+            else
+            {
+                SkillVisualEffect.SpawnFrostSlow(origin, frostSlowRadius);
+            }
+
             ResolveAudio()?.PlayFrostSlow();
-            ResolveCameraShake()?.Shake(0.14f, 0.10f);
+            ResolveCameraShake()?.Shake(0.16f, 0.13f * Mathf.Max(1f, vfxScale * 0.9f));
 
             _aoeHitTargets.Clear();
+            int enemiesHit = 0;
             Collider[] hits = Physics.OverlapSphere(origin + Vector3.up * 0.5f, frostSlowRadius, ~0, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hits.Length; i++)
             {
@@ -776,6 +966,7 @@ namespace GameProject.Skills
                     pushDir = pushDir.sqrMagnitude > 0.001f ? pushDir.normalized : transform.forward;
 
                     damageable.TakeDamage(frostSlowDamage, pushDir * 4.0f);
+                    enemiesHit++;
 
                     EnemyController enemy = hitTransform.GetComponentInParent<EnemyController>();
                     if (enemy != null && enemy.IsAlive)
@@ -783,6 +974,11 @@ namespace GameProject.Skills
                         enemy.ApplySlow(frostSlowDuration, frostSpeedMultiplier);
                     }
                 }
+            }
+
+            if (enemiesHit > 0)
+            {
+                HitStopManager.Trigger(0.045f, 0.05f);
             }
         }
     }

@@ -86,6 +86,8 @@ MonoBehaviour:
   skillShardPrefabs:
   - {fileID: 8873844055849936391, guid: 7b55d4b32193b93458327d4eaa19d56d, type: 3}
   - {fileID: 892085538065609959, guid: 749ecb4fa13fba44ea796cf6bb043c50, type: 3}
+  burnDebuffPrefab: {fileID: 3615630634659740304, guid: 5696ee3309a611f4d84b5b8332e8e86b, type: 3}
+  frostDebuffPrefab: {fileID: 7100212043486941335, guid: 551f0497a9800504d948b386b4dd0904, type: 3}
   patrolPoints: []
   patrolLocalOffsets:
   - {x: -3, y: 0, z: 0}
@@ -98,6 +100,7 @@ MonoBehaviour:
   chaseSpeed: 4.2
   turnSpeed: 9
   attackRange: 2
+  attackVerticalTolerance: 2.5
   attackDamage: 12
   attackCooldown: 1.5
   attackKnockbackToPlayer: 4

@@ -39,6 +39,8 @@ namespace GameProject.Enemies
         [SerializeField] private bool dropLootOnDeath = true;
         [Tooltip("Skill Shard prefabs (e.g. Shard_Flame, Shard_Frost) dropped randomly when this enemy dies.")]
         [SerializeField] private GameObject[] skillShardPrefabs;
+        [SerializeField] private GameObject burnDebuffPrefab;
+        [SerializeField] private GameObject frostDebuffPrefab;
 
         [Header("Patrol (No NavMesh Required)")]
         [Tooltip("Optional explicit scene waypoints. If empty, uses patrolLocalOffsets around spawn position.")]
@@ -96,6 +98,8 @@ namespace GameProject.Enemies
         private float _burnTickTimer;
         private float _slowTimer;
         private float _slowSpeedMultiplier = 1f;
+        private GameObject _activeBurnVfx;
+        private GameObject _activeFrostVfx;
         private bool _isDying;
         private bool _defeatReported;
         private float _currentMoveSpeed;
@@ -231,6 +235,7 @@ namespace GameProject.Enemies
             {
                 _burnTickTimer = 0.5f;
             }
+            EnsureBurnDebuffVfx();
             RefreshBodyTint();
         }
 
@@ -245,6 +250,7 @@ namespace GameProject.Enemies
             bool wasSlowed = _slowTimer > 0f;
             _slowTimer = Mathf.Max(_slowTimer, duration);
             _slowSpeedMultiplier = wasSlowed ? Mathf.Min(_slowSpeedMultiplier, clampedMultiplier) : clampedMultiplier;
+            EnsureFrostDebuffVfx();
             RefreshBodyTint();
         }
 
@@ -294,7 +300,15 @@ namespace GameProject.Enemies
             }
             else
             {
-                SkillVisualEffect.SpawnHitSpark(hitPos);
+                SkillVFXController skillVfx = SkillVFXController.Resolve();
+                if (skillVfx != null)
+                {
+                    skillVfx.SpawnHitSpark(hitPos);
+                }
+                else
+                {
+                    SkillVisualEffect.SpawnHitSpark(hitPos);
+                }
             }
 
             if (_audioManager == null) _audioManager = FindAnyObjectByType<AudioFeedbackManager>();
@@ -505,6 +519,44 @@ namespace GameProject.Enemies
             _controller.Move(motion * Time.deltaTime);
         }
 
+        private void EnsureBurnDebuffVfx()
+        {
+            if (_activeBurnVfx != null) return;
+            GameObject prefab = burnDebuffPrefab != null ? burnDebuffPrefab : SkillVFXController.Resolve()?.BurnDebuffPrefab;
+            if (prefab != null)
+            {
+                _activeBurnVfx = Instantiate(prefab, transform.position + Vector3.up * 0.75f, Quaternion.identity, transform);
+            }
+        }
+
+        private void ClearBurnDebuffVfx()
+        {
+            if (_activeBurnVfx != null)
+            {
+                Destroy(_activeBurnVfx);
+                _activeBurnVfx = null;
+            }
+        }
+
+        private void EnsureFrostDebuffVfx()
+        {
+            if (_activeFrostVfx != null) return;
+            GameObject prefab = frostDebuffPrefab != null ? frostDebuffPrefab : SkillVFXController.Resolve()?.FrostDebuffPrefab;
+            if (prefab != null)
+            {
+                _activeFrostVfx = Instantiate(prefab, transform.position + Vector3.up * 0.1f, Quaternion.identity, transform);
+            }
+        }
+
+        private void ClearFrostDebuffVfx()
+        {
+            if (_activeFrostVfx != null)
+            {
+                Destroy(_activeFrostVfx);
+                _activeFrostVfx = null;
+            }
+        }
+
         private void TriggerHitFlash()
         {
             _hitFlashTimer = hitFlashDuration;
@@ -521,6 +573,7 @@ namespace GameProject.Enemies
                 if (_slowTimer <= 0f)
                 {
                     _slowSpeedMultiplier = 1f;
+                    ClearFrostDebuffVfx();
                     tintNeedsRefresh = true;
                 }
             }
@@ -549,6 +602,7 @@ namespace GameProject.Enemies
                 {
                     _burnDps = 0f;
                     _burnTickTimer = 0f;
+                    ClearBurnDebuffVfx();
                     tintNeedsRefresh = true;
                 }
             }
@@ -630,6 +684,8 @@ namespace GameProject.Enemies
             _burnTickTimer = 0f;
             _slowTimer = 0f;
             _slowSpeedMultiplier = 1f;
+            ClearBurnDebuffVfx();
+            ClearFrostDebuffVfx();
             _currentMoveSpeed = 0f;
             _pendingMoveVelocity = Vector3.zero;
 

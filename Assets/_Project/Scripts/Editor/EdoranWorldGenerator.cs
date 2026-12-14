@@ -559,11 +559,11 @@ namespace GameProject.EditorTools
             }
             bloom.active = true;
             bloom.threshold.overrideState = true;
-            bloom.threshold.value = 1.05f;
+            bloom.threshold.value = 0.90f;
             bloom.intensity.overrideState = true;
-            bloom.intensity.value = 0.38f;
+            bloom.intensity.value = 0.68f;
             bloom.scatter.overrideState = true;
-            bloom.scatter.value = 0.65f;
+            bloom.scatter.value = 0.68f;
 
             if (!profile.TryGet(out ColorAdjustments colorAdj))
             {
